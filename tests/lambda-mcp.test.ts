@@ -57,6 +57,25 @@ describe('MCP Lambda handler (stateless Streamable HTTP)', () => {
     expect(JSON.stringify(res.content)).toContain('customer feedback form')
   })
 
+  // Regression (prod 2026-12-15): after initialize the client opens a GET SSE
+  // stream. The stateless handler awaited that never-ending body, the event
+  // loop drained and Lambda crashed with Runtime.NodeJsExit.
+  it('answers GET (standalone SSE stream) and DELETE with 405 instead of hanging', async () => {
+    const session = { [SESSION_HEADERS.scenario]: 'worker-disk-full', [SESSION_HEADERS.role]: 'investigator', [SESSION_HEADERS.retrieval]: 'none' }
+    for (const method of ['GET', 'DELETE']) {
+      const call = handler({
+        rawPath: '/',
+        headers: { host: 'mcp.example', accept: 'text/event-stream', ...session },
+        isBase64Encoded: false,
+        requestContext: { http: { method } },
+      } as unknown as APIGatewayProxyEventV2)
+      const timeout = new Promise<'hung'>((r) => setTimeout(() => r('hung'), 2000))
+      const res = await Promise.race([call, timeout])
+      expect(res).not.toBe('hung')
+      expect(res).toMatchObject({ statusCode: 405, headers: { allow: 'POST' } })
+    }
+  })
+
   it('rejects an invalid session with 400', async () => {
     const res = await handler({ rawPath: '/', headers: { [SESSION_HEADERS.scenario]: 'nope' }, requestContext: { http: { method: 'POST' } } } as unknown as APIGatewayProxyEventV2)
     expect(res.statusCode).toBe(400)

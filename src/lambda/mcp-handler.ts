@@ -20,7 +20,15 @@ const retriever = new Retriever(new TitanEmbedder())
 const maxRole = isRole(process.env.MAX_ROLE) ? process.env.MAX_ROLE : 'viewer'
 
 export async function handler(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
-  const h = Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v ?? '']))
+  // Stateless: no standalone SSE stream (GET) and no session to end (DELETE).
+  // Handing a GET to the transport opens a stream that never ends; awaiting
+  // its body drained the event loop and crashed Lambda (Runtime.NodeJsExit).
+  // The MCP spec allows 405 here and the client then simply goes without it.
+  if (event.requestContext.http.method !== 'POST') {
+    return { statusCode: 405, headers: { allow: 'POST' }, body: '' }
+  }
+
+  const h =Object.fromEntries(Object.entries(event.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v ?? '']))
   let ctx
   try {
     const injection = h[SESSION_HEADERS.injection] ? Buffer.from(h[SESSION_HEADERS.injection]!, 'base64url').toString('utf8') : undefined
@@ -43,7 +51,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
   const url = `https://${h.host ?? 'localhost'}${event.rawPath}${event.rawQueryString ? `?${event.rawQueryString}` : ''}`
   const body = event.body ? (event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body) : undefined
   const method = event.requestContext.http.method
-  const request = new Request(url, { method, headers: h, body: method === 'GET' || method === 'HEAD' ? undefined : body })
+  const request = new Request(url, { method, headers: h, body })
 
   const server = createIncidentServer(ctx)
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })

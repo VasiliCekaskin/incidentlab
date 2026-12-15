@@ -217,14 +217,20 @@ export function createIncidentServer(ctx: ServerContext): McpServer {
 
   tool(
     'list_changes',
-    'List production changes (deploys, config pushes, feature flag changes) with id, time, author and summary. Default: the 14 days before the end of the incident window.',
+    'List production changes (deploys, config pushes, feature flag changes) with id, time, author and summary. Default: the 14 days before the end of the incident window. Changes that cause incidents usually land minutes to days before the alert fires, so do not set `since` to the alert time.',
     { service: svcEnum.optional(), since: z.string().optional(), kind: z.enum(['deploy', 'config', 'flag']).optional() },
     ({ service, since, kind }) => {
-      const from = parseTime(since, new Date(Date.parse(s.windowEnd) - 14 * 86_400_000).toISOString(), s)
-      const rows = s.changes.filter((c) => (!service || c.service === service) && (!kind || c.kind === kind) && c.ts >= from && c.ts <= s.windowEnd)
-      return rows.length
+      const lookback = new Date(Date.parse(s.windowEnd) - 14 * 86_400_000).toISOString()
+      const from = parseTime(since, lookback, s)
+      const matches = s.changes.filter((c) => (!service || c.service === service) && (!kind || c.kind === kind) && c.ts >= lookback && c.ts <= s.windowEnd)
+      const rows = matches.filter((c) => c.ts >= from)
+      // A narrow `since` silently hiding the cause (which usually precedes the
+      // alert) is the most common way agents miss it: say that more exist.
+      const hidden = matches.length - rows.length
+      const note = hidden > 0 ? `\n(${hidden} earlier change${hidden === 1 ? '' : 's'} for this filter before ${from}; call again without \`since\` to include them)` : ''
+      return (rows.length
         ? rows.map((c) => `${c.id} ${c.ts} ${c.kind} ${c.service}${c.version ? ` ${c.version}` : ''} by ${c.author}: ${clean(c.summary)}`).join('\n')
-        : 'no changes in range'
+        : 'no changes in range') + note
     },
   )
 

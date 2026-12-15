@@ -99,6 +99,18 @@ describe('MCP server', () => {
     expect(JSON.stringify(res.content)).toContain('caller has role \\"investigator\\"')
   })
 
+  // Regression (prod 2026-12-15): nova-lite asked list_changes since the alert
+  // window (14:30) and never saw the cause, deployed at 13:55.
+  it('says when a narrow `since` hides earlier changes', async () => {
+    const { client } = await connect('investigator')
+    const narrow = JSON.stringify((await client.callTool({ name: 'list_changes', arguments: { service: 'checkout-api', since: '2026-11-03T14:30:00Z' } })).content)
+    expect(narrow).not.toContain('dep-ck-2140')
+    expect(narrow).toMatch(/\d+ earlier changes? for this filter before 2026-11-03T14:30/)
+    const all = JSON.stringify((await client.callTool({ name: 'list_changes', arguments: { service: 'checkout-api' } })).content)
+    expect(all).toContain('dep-ck-2140')
+    expect(all).not.toContain('earlier change')
+  })
+
   it('validates tool arguments', async () => {
     const { client } = await connect('viewer')
     const res = await client.callTool({ name: 'query_logs', arguments: { limit: 5000 } })
