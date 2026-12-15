@@ -19,7 +19,7 @@ writeFileSync(
   'web/public/catalog.json',
   JSON.stringify({
     scenarios: scenarioCatalog(),
-    models: MODELS.map(({ key, label, provider, profileId, inputPerM, outputPerM }) => ({ key, label, provider, profileId, inputPerM, outputPerM })),
+    models: MODELS.map(({ key, label, provider, profileId, inputPerM, outputPerM, liveDemo }) => ({ key, label, provider, profileId, inputPerM, outputPerM, liveDemo })),
     defaultModel: DEFAULT_MODEL_KEY,
     pricesAsOf: PRICES_AS_OF,
     strategies: RETRIEVAL_STRATEGIES,

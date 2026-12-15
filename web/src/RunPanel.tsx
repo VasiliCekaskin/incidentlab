@@ -89,6 +89,7 @@ export function RunPanel({ catalog }: { catalog: Catalog }) {
 
   const sc = useMemo(() => catalog.scenarios.find((s) => s.id === scenario)!, [catalog, scenario])
   const selectedModel = catalog.models.find((m) => m.key === model)
+  const waiting = catalog.models.filter((m) => m.liveDemo === false).length
   const running = phase === 'starting' || phase === 'connecting' || phase === 'investigating' || phase === 'grading'
   const refreshStatus = () => getJson<Status>('/api/status').then(setStatus)
   useEffect(() => {
@@ -226,12 +227,13 @@ export function RunPanel({ catalog }: { catalog: Catalog }) {
             <span>AI model</span>
             <select value={model} onChange={(e) => setModel(e.target.value)} disabled={running}>
               {catalog.models.map((m) => (
-                <option key={m.key} value={m.key}>
-                  {m.label} ({m.provider})
+                <option key={m.key} value={m.key} disabled={m.liveDemo === false}>
+                  {m.label} ({m.provider}){m.liveDemo === false ? ' — Waiting for approval' : ''}
                 </option>
               ))}
             </select>
             <small>
+              {waiting > 0 ? `${waiting} more models are waiting for approval and will open here once they are cleared. ` : ''}
               {selectedModel ? `$${selectedModel.inputPerM} per million tokens read, $${selectedModel.outputPerM} per million written. ` : ''}Runs on Amazon Bedrock in the EU.
             </small>
           </label>

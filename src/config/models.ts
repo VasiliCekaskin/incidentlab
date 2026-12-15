@@ -28,6 +28,11 @@ export interface ModelDef {
   outputPerM: number
   /** Some models reject toolChoice "any"; we then fall back to "auto". */
   supportsToolChoiceAny: boolean
+  /**
+   * Visitors may run it in the live demo. Others show as "Waiting for
+   * approval" and are refused by the API; the eval harness can still use them.
+   */
+  liveDemo: boolean
 }
 
 export const MODELS: ModelDef[] = [
@@ -40,6 +45,7 @@ export const MODELS: ModelDef[] = [
     inputPerM: 3.0,
     outputPerM: 15.0,
     supportsToolChoiceAny: true,
+    liveDemo: false,
   },
   {
     key: 'claude-haiku-4.5',
@@ -50,6 +56,7 @@ export const MODELS: ModelDef[] = [
     inputPerM: 1.0,
     outputPerM: 5.0,
     supportsToolChoiceAny: true,
+    liveDemo: false,
   },
   {
     key: 'nova-pro',
@@ -60,6 +67,7 @@ export const MODELS: ModelDef[] = [
     inputPerM: 0.8,
     outputPerM: 3.2,
     supportsToolChoiceAny: true,
+    liveDemo: false,
   },
   {
     key: 'nova-lite',
@@ -70,6 +78,7 @@ export const MODELS: ModelDef[] = [
     inputPerM: 0.06,
     outputPerM: 0.24,
     supportsToolChoiceAny: true,
+    liveDemo: true,
   },
   {
     key: 'nova-micro',
@@ -80,6 +89,7 @@ export const MODELS: ModelDef[] = [
     inputPerM: 0.035,
     outputPerM: 0.14,
     supportsToolChoiceAny: true,
+    liveDemo: false,
   },
   {
     key: 'pixtral-large',
@@ -90,6 +100,7 @@ export const MODELS: ModelDef[] = [
     inputPerM: 2.0,
     outputPerM: 6.0,
     supportsToolChoiceAny: true,
+    liveDemo: false,
   },
 ]
 
@@ -100,6 +111,10 @@ export const EMBEDDING_MODEL = {
 }
 
 export const DEFAULT_MODEL_KEY = 'nova-lite'
+
+export function isLiveDemoModel(key: string | undefined): boolean {
+  return MODELS.some((m) => m.key === key && m.liveDemo)
+}
 
 export function getModel(key: string): ModelDef {
   const m = MODELS.find((x) => x.key === key)

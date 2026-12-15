@@ -21,7 +21,7 @@ import { runInvestigation, type AgentEvent } from '../agent/loop'
 import { chatModelFor } from '../agent/factory'
 import { buildScenarioForSession, isRetrieval, sanitizeVisitorText } from '../agent/session'
 import { connectRemote } from '../mcp/connect'
-import { MODELS, type ModelDef } from '../config/models'
+import { MODELS, isLiveDemoModel, type ModelDef } from '../config/models'
 import { DEMO_DEFAULTS, LIMITS } from '../config/limits'
 import { listScenarioIds } from '../scenarios'
 import { scoreRun } from '../eval/score'
@@ -83,6 +83,7 @@ function emf(model: string, values: Record<string, number>, props: Record<string
 function validate(q: Record<string, string | undefined>): string | null {
   if (!listScenarioIds().includes(q.scenario ?? '')) return `unknown scenario "${(q.scenario ?? '').slice(0, 40)}"`
   if (!MODELS.some((m) => m.key === q.model)) return `unknown model "${(q.model ?? '').slice(0, 40)}"`
+  if (!isLiveDemoModel(q.model)) return `${MODELS.find((m) => m.key === q.model)!.label} is still waiting for approval and cannot be used in the live demo yet`
   if (!isRetrieval(q.retrieval ?? 'bm25')) return `unknown retrieval strategy "${(q.retrieval ?? '').slice(0, 20)}"`
   if (!DEMO_ROLES.includes(q.role ?? 'investigator')) return `role "${(q.role ?? '').slice(0, 20)}" is not available in the demo`
   if ((q.inject ?? '').length > LIMITS.maxInjectionChars * 3) return `the injection text is longer than ${LIMITS.maxInjectionChars} characters`

@@ -106,6 +106,7 @@ describe('agent handler', () => {
   it('rejects unknown parameters and non-demo roles with a readable 400', async () => {
     for (const [q, words] of [
       [{ ...runQ, model: 'gpt-5' }, 'unknown model'],
+      [{ ...runQ, model: 'claude-sonnet-4.5' }, 'waiting for approval'],
       [{ ...runQ, scenario: 'x' }, 'unknown scenario'],
       [{ ...runQ, role: 'operator' }, 'not available in the demo'],
       [{ ...runQ, retrieval: 'magic' }, 'unknown retrieval'],

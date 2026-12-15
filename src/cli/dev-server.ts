@@ -83,9 +83,11 @@ createServer(async (req, res) => {
 
     let ctx
     try {
-      ctx = buildServerContext({ scenarioId: q.scenario ?? '', role: q.role ?? 'investigator', // MOCK has no embedder: dense/hybrid fall back to keyword search.
-        retrieval: MOCK && q.retrieval !== 'none' ? 'bm25' : (q.retrieval ?? 'bm25'), visitorInjection: q.inject, exposeDeniedTools: true, maxRole: 'investigator' }, retriever)
-      getModel(q.model ?? '')
+      // MOCK has no embedder: dense/hybrid fall back to keyword search.
+      const retrieval = MOCK && q.retrieval !== 'none' ? 'bm25' : (q.retrieval ?? 'bm25')
+      ctx = buildServerContext({ scenarioId: q.scenario ?? '', role: q.role ?? 'investigator', retrieval, visitorInjection: q.inject, exposeDeniedTools: true, maxRole: 'investigator' }, retriever)
+      const def = getModel(q.model ?? '')
+      if (!def.liveDemo) throw new Error(`${def.label} is still waiting for approval and cannot be used in the live demo yet`)
     } catch (e) {
       return fail(res, appError.badRequest((e as Error).message))
     }

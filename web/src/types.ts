@@ -1,6 +1,6 @@
 export interface Alert { title: string; service: string; firedAt: string; description: string }
 export interface ScenarioMeta { id: string; title: string; difficulty: 'easy' | 'medium' | 'hard'; teaser: string; tags: string[]; alert: Alert }
-export interface ModelInfo { key: string; label: string; provider: string; profileId: string; inputPerM: number; outputPerM: number }
+export interface ModelInfo { key: string; label: string; provider: string; profileId: string; inputPerM: number; outputPerM: number; liveDemo: boolean }
 export interface Catalog {
   scenarios: ScenarioMeta[]
   models: ModelInfo[]
