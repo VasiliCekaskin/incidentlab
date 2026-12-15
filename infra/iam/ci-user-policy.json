@@ -1,0 +1,55 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CdkDeployViaBootstrapRoles",
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": [
+        "arn:aws:iam::586769868179:role/cdk-hnb659fds-deploy-role-586769868179-eu-central-1",
+        "arn:aws:iam::586769868179:role/cdk-hnb659fds-deploy-role-586769868179-us-east-1",
+        "arn:aws:iam::586769868179:role/cdk-hnb659fds-file-publishing-role-586769868179-eu-central-1",
+        "arn:aws:iam::586769868179:role/cdk-hnb659fds-file-publishing-role-586769868179-us-east-1"
+      ]
+    },
+    {
+      "Sid": "ReadStackStateForDeployScript",
+      "Effect": "Allow",
+      "Action": "cloudformation:DescribeStacks",
+      "Resource": [
+        "arn:aws:cloudformation:eu-central-1:586769868179:stack/IncidentLab/*",
+        "arn:aws:cloudformation:us-east-1:586769868179:stack/IncidentLabDns/*",
+        "arn:aws:cloudformation:us-east-1:586769868179:stack/IncidentLabCert/*",
+        "arn:aws:cloudformation:eu-central-1:586769868179:stack/CDKToolkit/*",
+        "arn:aws:cloudformation:us-east-1:586769868179:stack/CDKToolkit/*"
+      ]
+    },
+    {
+      "Sid": "ModelCheckListProfiles",
+      "Effect": "Allow",
+      "Action": "bedrock:ListInferenceProfiles",
+      "Resource": "*"
+    },
+    {
+      "Sid": "InvokeProjectModels",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": [
+        "arn:aws:bedrock:eu-central-1:586769868179:inference-profile/eu.anthropic.claude-*",
+        "arn:aws:bedrock:eu-central-1:586769868179:inference-profile/eu.amazon.nova-*",
+        "arn:aws:bedrock:eu-central-1:586769868179:inference-profile/eu.mistral.pixtral-*",
+        "arn:aws:bedrock:eu-*::foundation-model/anthropic.claude-*",
+        "arn:aws:bedrock:eu-*::foundation-model/amazon.nova-*",
+        "arn:aws:bedrock:eu-*::foundation-model/mistral.pixtral-*",
+        "arn:aws:bedrock:eu-central-1::foundation-model/amazon.titan-embed-text-v2:0"
+      ]
+    },
+    {
+      "Sid": "InvokeProjectTaggedAppProfiles",
+      "Effect": "Allow",
+      "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:eu-central-1:586769868179:application-inference-profile/*",
+      "Condition": { "StringEquals": { "aws:ResourceTag/project": "incidentlab" } }
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+name: Deploy
+
+# Every push to main deploys everything (DNS zone, app, and the custom domain
+# once its NS delegation resolves). Also callable from eval.yml after results
+# are committed. Only secrets needed: MY_AWS_ACCESS_KEY / MY_AWS_SECRET_KEY.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to deploy (defaults to the triggering commit)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: incidentlab-deploy
+      cancel-in-progress: false
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.MY_AWS_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.MY_AWS_SECRET_KEY }}
+      AWS_DEFAULT_REGION: eu-central-1
+      AWS_REGION: eu-central-1
+      ALARM_EMAIL: ${{ vars.ALARM_EMAIL }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify AWS credentials
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::error::Repository secrets MY_AWS_ACCESS_KEY and MY_AWS_SECRET_KEY are not set."
+            exit 1
+          fi
+          aws sts get-caller-identity --query Account --output text
+
+      # Not fatal: models whose access is not granted yet (e.g. Anthropic's
+      # one-time use-case form) fail at run time, the rest of the site works.
+      - name: Check Bedrock model access
+        run: |
+          set +e
+          pnpm --silent models:check > models.txt 2>&1
+          code=$?
+          cat models.txt
+          {
+            echo "### Bedrock model check"
+            echo '```'
+            grep -E '^(✓|✗)' models.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ $code -ne 0 ]; then
+            echo "::warning::Some Bedrock models are not usable yet (see the run summary). Deploying anyway."
+          fi
+
+      # Precomputed Titan embeddings ship with the MCP Lambda. If this fails,
+      # the Lambda embeds the corpus on cold start instead.
+      - name: Embed runbook corpus
+        run: pnpm embed || echo "::warning::Embedding failed; the MCP Lambda will embed on cold start."
+
+      - name: Typecheck, test, build site
+        run: pnpm verify
+
+      - name: Deploy (CDK)
+        run: bash scripts/deploy.sh

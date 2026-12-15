@@ -1,0 +1,29 @@
+name: CI
+
+# Pull requests: typecheck, tests, site build and CDK synth. No AWS access.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      # Synth needs an account/region to resolve; nothing is called.
+      CDK_DEFAULT_ACCOUNT: "123456789012"
+      CDK_DEFAULT_REGION: eu-central-1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify
+      - name: CDK synth (without and with custom domain)
+        run: |
+          npx cdk synth --quiet -c useDomain=false
+          npx cdk synth --quiet -c useDomain=true

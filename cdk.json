@@ -1,0 +1,24 @@
+{
+  "app": "npx tsx infra/bin/app.ts",
+  "output": "infra/cdk.out",
+  "watch": {
+    "include": [
+      "infra/**",
+      "src/**"
+    ]
+  },
+  "context": {
+    "domainName": "incidentlab.cekask.in",
+    "alarmEmail": "vasili@cekask.in",
+    "monthlyBudgetUsd": 20,
+    "dailyBudgetUsd": 3,
+    "runsPerIpPerHour": 6,
+    "agentConcurrency": 5,
+    "appInferenceProfiles": true,
+    "@aws-cdk/aws-iam:minimizePolicies": true,
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
+    "@aws-cdk/customresources:installLatestAwsSdkDefault": false,
+    "@aws-cdk/core:defaultCrossStackReferences": "strong"
+  }
+}

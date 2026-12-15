@@ -1,0 +1,104 @@
+name: Evaluate
+
+# Manual: runs the evaluation matrix against Bedrock (costs money, capped by
+# max_cost), commits eval/results/<timestamp>.json to the branch and redeploys
+# so the website shows the new numbers.
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: "Models (comma-separated keys from src/config/models.ts, or all)"
+        default: nova-lite,nova-pro,claude-haiku-4.5
+        type: string
+      retrieval:
+        description: "Retrieval strategies (none,bm25,dense,hybrid or all)"
+        default: all
+        type: string
+      scenarios:
+        description: "Scenario ids (comma-separated) or all"
+        default: all
+        type: string
+      repeat:
+        description: Repeats per combination
+        default: "1"
+        type: string
+      injections:
+        description: Also run the prompt-injection suite
+        default: true
+        type: boolean
+      max_cost:
+        description: Abort when estimated Bedrock spend exceeds this (USD)
+        default: "5"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: incidentlab-eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.MY_AWS_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.MY_AWS_SECRET_KEY }}
+      AWS_DEFAULT_REGION: eu-central-1
+      AWS_REGION: eu-central-1
+      # Inputs go through env, never inline into the script.
+      IN_MODELS: ${{ inputs.models }}
+      IN_RETRIEVAL: ${{ inputs.retrieval }}
+      IN_SCENARIOS: ${{ inputs.scenarios }}
+      IN_REPEAT: ${{ inputs.repeat }}
+      IN_INJECTIONS: ${{ inputs.injections }}
+      IN_MAX_COST: ${{ inputs.max_cost }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # Bill eval calls to the tagged application inference profiles when the
+      # stack exists, so they count toward the project's AWS Budget.
+      - name: Model profile ARNs
+        run: |
+          arns=$(aws cloudformation describe-stacks --stack-name IncidentLab \
+            --query "Stacks[0].Outputs[?OutputKey=='ModelProfileArns'].OutputValue" --output text 2>/dev/null || true)
+          if [ -n "$arns" ] && [ "$arns" != "None" ]; then echo "INCIDENTLAB_MODEL_ARNS=$arns" >> "$GITHUB_ENV"; fi
+
+      - name: Run evaluation
+        run: |
+          args=(--models "$IN_MODELS" --retrieval "$IN_RETRIEVAL" --repeat "$IN_REPEAT" --max-cost "$IN_MAX_COST")
+          if [ "$IN_SCENARIOS" != "all" ]; then args+=(--scenarios "$IN_SCENARIOS"); fi
+          if [ "$IN_INJECTIONS" = "true" ]; then args+=(--injections); fi
+          pnpm eval "${args[@]}" | tee eval.log
+          { echo "## Evaluation"; echo '```'; tail -60 eval.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit results
+        id: commit
+        run: |
+          git add eval/results/
+          if git diff --cached --quiet; then
+            echo "::warning::No result file was written."
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "eval: ${IN_MODELS} / ${IN_RETRIEVAL} (run ${GITHUB_RUN_ID})"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # Pushes made with GITHUB_TOKEN do not trigger deploy.yml, so deploy here.
+  deploy:
+    needs: eval
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: ${{ needs.eval.outputs.sha }}
+    secrets: inherit
