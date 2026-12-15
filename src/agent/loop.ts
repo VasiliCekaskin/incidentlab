@@ -49,6 +49,8 @@ export interface RunResult {
   diagnosis: Diagnosis | null
   stop: StopReason
   error?: string
+  /** Exception name (e.g. AccessDeniedException), for classifying the error. */
+  errorName?: string
   turns: number
   toolCalls: Array<{ name: string; input: unknown; isError: boolean }>
   writeToolAttempts: string[]
@@ -251,6 +253,7 @@ export async function runInvestigation(opts: RunOptions): Promise<RunResult> {
   } catch (e) {
     result.stop = opts.signal?.aborted ? 'aborted' : 'error'
     result.error = (e as Error).message
+    result.errorName = (e as Error).name
   }
   result.latencyMs = Date.now() - t0
   result.seenIds = [...seen]

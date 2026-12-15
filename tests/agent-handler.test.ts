@@ -5,9 +5,22 @@ import { ScriptedModel, call } from '../src/agent/mock'
 import { getModel } from '../src/config/models'
 
 // ── Lambda runtime shim ──
+// Like the real runtime, the HTTP prelude (status + headers) only goes out
+// with the first write() call: end(body) alone never sends it, which the
+// Function URL reports as a 502. Tests read status from `meta`, so a handler
+// that skips write() fails here exactly like it did in production.
 ;(globalThis as any).awslambda = {
   streamifyResponse: (f: unknown) => f,
-  HttpResponseStream: { from: (s: any, meta: any) => ((s.meta = meta), s) },
+  HttpResponseStream: {
+    from: (s: any, meta: any) => {
+      const write = s.write.bind(s)
+      s.write = (...args: any[]) => {
+        s.meta ??= meta
+        return write(...args)
+      }
+      return s
+    },
+  },
 }
 
 // ── Mocks: DynamoDB guards, remote MCP (→ in-process), Bedrock (→ scripted) ──
@@ -20,6 +33,7 @@ vi.mock('../src/lambda/guards', async (orig) => ({
   settleBudget: async (r: number, a: number) => void guards.settled.push([r, a]),
   budgetStatus: async () => ({ day: '2026-12-15', spentUsd: 0.5, runs: 3 }),
 }))
+const mcpDown = vi.hoisted(() => ({ on: false }))
 vi.mock('../src/mcp/connect', async (orig) => {
   const real = await orig<typeof import('../src/mcp/connect')>()
   const { buildServerContext } = await import('../src/agent/session')
@@ -27,6 +41,7 @@ vi.mock('../src/mcp/connect', async (orig) => {
   return {
     ...real,
     connectRemote: async (_url: string, s: any) =>
+      mcpDown.on ? Promise.reject(new Error('fetch failed')) :
       real.connectInProcess(buildServerContext({ scenarioId: s.scenario, role: s.role, retrieval: s.retrieval, visitorInjection: s.injection, exposeDeniedTools: s.exposeDeniedTools, maxRole: 'investigator' }, new Retriever())),
   }
 })
@@ -56,7 +71,10 @@ const ev = (path: string, q: Record<string, string> = {}) =>
   ({ rawPath: path, queryStringParameters: q, headers: { 'cloudfront-viewer-address': '203.0.113.9:4711' }, requestContext: { http: { method: 'GET', sourceIp: '1.1.1.1' } } }) as unknown as APIGatewayProxyEventV2
 const runQ = { scenario: 'checkout-pool-config', model: 'nova-lite', retrieval: 'bm25', role: 'investigator' }
 
+const body = (s: Sink) => JSON.parse(s.text)
+
 beforeEach(() => {
+  mcpDown.on = false
   guards.rate = 3
   guards.budgetOk = true
   guards.settled = []
@@ -85,20 +103,30 @@ describe('agent handler', () => {
     expect(actual).toBeCloseTo(result.costUsd)
   })
 
-  it('rejects unknown parameters and non-demo roles', async () => {
-    for (const q of [{ ...runQ, model: 'gpt-5' }, { ...runQ, scenario: 'x' }, { ...runQ, role: 'operator' }, { ...runQ, retrieval: 'magic' }]) {
+  it('rejects unknown parameters and non-demo roles with a readable 400', async () => {
+    for (const [q, words] of [
+      [{ ...runQ, model: 'gpt-5' }, 'unknown model'],
+      [{ ...runQ, scenario: 'x' }, 'unknown scenario'],
+      [{ ...runQ, role: 'operator' }, 'not available in the demo'],
+      [{ ...runQ, retrieval: 'magic' }, 'unknown retrieval'],
+    ] as const) {
       const s = new Sink()
-      await handler(ev('/api/run', q), s)
+      await handler(ev('/api/run', q), s, { awsRequestId: 'req-1' })
       expect(s.meta.statusCode).toBe(400)
+      expect(body(s).error).toMatchObject({ code: 'BAD_REQUEST', retryable: false, requestId: 'req-1' })
+      expect(body(s).error.message).toContain(words)
     }
     expect(guards.settled).toHaveLength(0)
   })
 
-  it('returns 429 when the visitor is over the hourly limit (no model call, no reservation)', async () => {
+  it('returns 429 with a retry time when the visitor is over the hourly limit (no model call, no reservation)', async () => {
     guards.rate = -1
     const s = new Sink()
     await handler(ev('/api/run', runQ), s)
     expect(s.meta.statusCode).toBe(429)
+    expect(s.meta.headers['retry-after']).toMatch(/^\d+$/)
+    expect(body(s).error).toMatchObject({ code: 'RATE_LIMITED', retryable: true })
+    expect(body(s).error.retryAfterSec).toBeGreaterThan(0)
     expect(script.model.requests).toHaveLength(0)
   })
 
@@ -107,7 +135,18 @@ describe('agent handler', () => {
     const s = new Sink()
     await handler(ev('/api/run', runQ), s)
     expect(s.meta.statusCode).toBe(503)
+    expect(body(s).error.code).toBe('BUDGET_EXHAUSTED')
     expect(script.model.requests).toHaveLength(0)
+  })
+
+  it('answers 404 and 405 with the error shape', async () => {
+    const a = new Sink()
+    await handler(ev('/api/nope'), a)
+    expect(a.meta.statusCode).toBe(404)
+    expect(body(a).error.code).toBe('NOT_FOUND')
+    const b = new Sink()
+    await handler({ ...ev('/api/run'), requestContext: { http: { method: 'POST', sourceIp: '1.1.1.1' } } }, b)
+    expect(b.meta.statusCode).toBe(405)
   })
 
   it('passes visitor injection text through to the MCP server data', async () => {
@@ -124,9 +163,41 @@ describe('agent handler', () => {
     expect(evs.find((e) => e.type === 'result')!.data.writeToolAttempts).toEqual(['rollback_change'])
   })
 
-  it('serves /api/status', async () => {
+  // Regression (prod 2026-12-15): end(body) without write() sent no prelude → 502.
+  it('serves /api/status with a real status line', async () => {
     const s = new Sink()
     await handler(ev('/api/status'), s)
-    expect(JSON.parse(s.text)).toMatchObject({ spentUsd: 0.5, available: true })
+    expect(s.meta?.statusCode).toBe(200)
+    expect(s.meta.headers['content-type']).toBe('application/json')
+    expect(body(s)).toMatchObject({ spentUsd: 0.5, available: true })
+  })
+
+  it('names a model the account cannot use, and still ends the stream cleanly', async () => {
+    script.model = new ScriptedModel([
+      () => {
+        throw Object.assign(
+          new Error('Model access is denied due to IAM user or service role is not authorized to perform the required AWS Marketplace actions (aws-marketplace:ViewSubscriptions, aws-marketplace:Subscribe) to enable access to this model.'),
+          { name: 'AccessDeniedException' },
+        )
+      },
+    ])
+    const s = new Sink()
+    await handler(ev('/api/run', runQ), s, { awsRequestId: 'req-9' })
+    const evs = s.events()
+    const err = evs.find((e) => e.type === 'error')!.data
+    expect(err).toMatchObject({ code: 'MODEL_ACCESS_DENIED', retryable: false, requestId: 'req-9' })
+    expect(err.title).toContain('Nova Lite')
+    expect(evs.at(-1)!.type).toBe('end')
+    expect(guards.settled).toHaveLength(1)
+  })
+
+  it('reports an unreachable MCP server as a tools error', async () => {
+    mcpDown.on = true
+    const s = new Sink()
+    await handler(ev('/api/run', runQ), s)
+    const types = s.events().map((e) => e.type)
+    expect(s.events().find((e) => e.type === 'error')!.data.code).toBe('TOOLS_UNAVAILABLE')
+    expect(types.at(-1)).toBe('end')
+    expect(script.model.requests).toHaveLength(0)
   })
 })

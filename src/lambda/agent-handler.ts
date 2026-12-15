@@ -9,6 +9,11 @@
  * Order of checks for a run: validate input → per-visitor rate limit →
  * reserve worst-case cost against the daily budget → run (bounded by turns,
  * tokens and time) → settle the actual cost → score → emit metrics.
+ *
+ * Every failure reaches the visitor as an AppError (see ./errors): as the JSON
+ * body of a non-200 response, or as an `error` event inside the stream. A run's
+ * stream always ends with an `end` event, so the client can tell a finished run
+ * from a dropped connection.
  */
 import type { APIGatewayProxyEventV2 } from 'aws-lambda'
 import type { Writable } from 'node:stream'
@@ -20,13 +25,17 @@ import { MODELS, type ModelDef } from '../config/models'
 import { DEMO_DEFAULTS, LIMITS } from '../config/limits'
 import { listScenarioIds } from '../scenarios'
 import { scoreRun } from '../eval/score'
+import { appError, classifyError, HTTP_STATUS, type AppError } from './errors'
 import { budgetStatus, reserveBudget, settleBudget, takeRateToken, viewerIp, visitorKey, worstCaseCostUsd } from './guards'
 
 interface ResponseStream extends Writable {
   setContentType(type: string): void
 }
+interface LambdaContext {
+  awsRequestId?: string
+}
 declare const awslambda: {
-  streamifyResponse(fn: (event: APIGatewayProxyEventV2, stream: ResponseStream) => Promise<void>): unknown
+  streamifyResponse(fn: (event: APIGatewayProxyEventV2, stream: ResponseStream, context?: LambdaContext) => Promise<void>): unknown
   HttpResponseStream: { from(stream: ResponseStream, meta: { statusCode: number; headers?: Record<string, string> }): ResponseStream }
 }
 
@@ -36,9 +45,25 @@ const DEMO_ROLES = ['viewer', 'investigator']
 
 const baseHeaders = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 
-function respondJson(stream: ResponseStream, status: number, body: unknown) {
-  const s = awslambda.HttpResponseStream.from(stream, { statusCode: status, headers: { ...baseHeaders, 'content-type': 'application/json' } })
-  s.end(JSON.stringify(body))
+/**
+ * Writes a complete JSON response. The Lambda runtime only sends the HTTP
+ * prelude (status + headers) from a write() call: end(body) alone skips it,
+ * the Function URL cannot parse the response and CloudFront answers 502
+ * (production bug 2026-12-15). So: write, then end, then wait for the flush.
+ */
+async function respondJson(stream: ResponseStream, status: number, body: unknown, extraHeaders: Record<string, string> = {}) {
+  const s = awslambda.HttpResponseStream.from(stream, { statusCode: status, headers: { ...baseHeaders, 'content-type': 'application/json', ...extraHeaders } })
+  await new Promise<void>((resolve, reject) => {
+    s.on('error', reject)
+    s.write(JSON.stringify(body))
+    s.end(resolve)
+  })
+}
+
+function respondError(stream: ResponseStream, err: AppError, requestId?: string) {
+  const error = { ...err, requestId }
+  console.error(JSON.stringify({ type: 'api_error', code: err.code, requestId }))
+  return respondJson(stream, HTTP_STATUS[err.code], { error }, err.retryAfterSec ? { 'retry-after': String(err.retryAfterSec) } : {})
 }
 
 function emf(model: string, values: Record<string, number>, props: Record<string, unknown>) {
@@ -55,60 +80,104 @@ function emf(model: string, values: Record<string, number>, props: Record<string
   )
 }
 
-export const handler = awslambda.streamifyResponse(async (event, stream) => {
+function validate(q: Record<string, string | undefined>): string | null {
+  if (!listScenarioIds().includes(q.scenario ?? '')) return `unknown scenario "${(q.scenario ?? '').slice(0, 40)}"`
+  if (!MODELS.some((m) => m.key === q.model)) return `unknown model "${(q.model ?? '').slice(0, 40)}"`
+  if (!isRetrieval(q.retrieval ?? 'bm25')) return `unknown retrieval strategy "${(q.retrieval ?? '').slice(0, 20)}"`
+  if (!DEMO_ROLES.includes(q.role ?? 'investigator')) return `role "${(q.role ?? '').slice(0, 20)}" is not available in the demo`
+  if ((q.inject ?? '').length > LIMITS.maxInjectionChars * 3) return `the injection text is longer than ${LIMITS.maxInjectionChars} characters`
+  return null
+}
+
+export const handler = awslambda.streamifyResponse(async (event, stream, context) => {
+  const requestId = context?.awsRequestId
+  try {
+    await route(event, stream, requestId)
+  } catch (e) {
+    // Only reached before a run's stream has started (runs catch their own).
+    console.error(JSON.stringify({ type: 'handler_error', requestId, error: (e as Error).message, stack: (e as Error).stack?.slice(0, 800) }))
+    await respondError(stream, appError.internal(), requestId).catch(() => {})
+  }
+})
+
+async function route(event: APIGatewayProxyEventV2, stream: ResponseStream, requestId?: string) {
   const path = event.rawPath.replace(/\/+$/, '')
-  if (event.requestContext.http.method !== 'GET') return respondJson(stream, 405, { error: 'GET only' })
+  if (event.requestContext.http.method !== 'GET') return respondError(stream, appError.methodNotAllowed(), requestId)
 
   if (path === '/api/status') {
     const b = await budgetStatus()
     return respondJson(stream, 200, { ...b, dailyBudgetUsd: DAILY_BUDGET, runsPerHour: PER_HOUR, available: b.spentUsd < DAILY_BUDGET * 0.98 })
   }
-  if (path !== '/api/run') return respondJson(stream, 404, { error: 'not found' })
+  if (path !== '/api/run') return respondError(stream, appError.notFound(), requestId)
 
   // ── Validate ──
   const q = event.queryStringParameters ?? {}
-  const scenarioId = q.scenario ?? ''
-  const modelDef: ModelDef | undefined = MODELS.find((m) => m.key === q.model)
+  const invalid = validate(q)
+  if (invalid) return respondError(stream, appError.badRequest(invalid), requestId)
+  const scenarioId = q.scenario!
+  const modelDef: ModelDef = MODELS.find((m) => m.key === q.model)!
   const retrieval = q.retrieval ?? 'bm25'
   const role = q.role ?? 'investigator'
   const inject = sanitizeVisitorText(q.inject ?? '')
-  if (!listScenarioIds().includes(scenarioId) || !modelDef || !isRetrieval(retrieval) || !DEMO_ROLES.includes(role) || (q.inject ?? '').length > LIMITS.maxInjectionChars * 3) {
-    return respondJson(stream, 400, { error: 'invalid parameters' })
-  }
 
   // ── Rate limit ──
   const ip = viewerIp(event.headers['cloudfront-viewer-address'], event.requestContext.http.sourceIp)
   const remaining = await takeRateToken(await visitorKey(ip), PER_HOUR)
   if (remaining < 0) {
     emf(modelDef.key, { RateLimited: 1 }, {})
-    return respondJson(stream, 429, { error: `Limit of ${PER_HOUR} runs per hour reached. Try again later.` })
+    return respondError(stream, appError.rateLimited(PER_HOUR), requestId)
   }
 
   // ── Budget reservation ──
   const reserved = worstCaseCostUsd(modelDef)
   if (!(await reserveBudget(reserved, DAILY_BUDGET))) {
     emf(modelDef.key, { BudgetRejected: 1 }, {})
-    return respondJson(stream, 503, { error: 'Today\'s demo budget is used up. The demo resets at 00:00 UTC; the evaluation results below are always available.' })
+    return respondError(stream, appError.budgetExhausted(), requestId)
   }
   const reservedOn = new Date().toISOString().slice(0, 10)
+  await runStream({ stream, requestId, scenarioId, modelDef, retrieval, role, inject, remaining, reserved, reservedOn })
+}
 
-  const out = awslambda.HttpResponseStream.from(stream, {
+async function runStream(o: {
+  stream: ResponseStream
+  requestId?: string
+  scenarioId: string
+  modelDef: ModelDef
+  retrieval: string
+  role: string
+  inject: string
+  remaining: number
+  reserved: number
+  reservedOn: string
+}) {
+  const { modelDef, scenarioId, retrieval, role, inject, requestId } = o
+  const out = awslambda.HttpResponseStream.from(o.stream, {
     statusCode: 200,
     headers: { ...baseHeaders, 'content-type': 'text/event-stream; charset=utf-8', 'x-accel-buffering': 'no' },
   })
   const send = (type: string, data: unknown) => out.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
+  const fail = (err: AppError) => {
+    console.error(JSON.stringify({ type: 'run_error', code: err.code, model: modelDef.key, requestId }))
+    send('error', { ...err, requestId })
+  }
   const ping = setInterval(() => out.write(': ping\n\n'), 10_000)
   const abort = new AbortController()
-  const timer = setTimeout(() => abort.abort(), LIMITS.maxRunMs)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    abort.abort()
+  }, LIMITS.maxRunMs)
 
   let actualCost = 0
   try {
-    send('meta', { scenario: scenarioId, model: modelDef.label, retrieval, role, remainingRunsThisHour: remaining, injected: Boolean(inject) })
-    const mcp = await connectRemote(
-      process.env.MCP_URL!,
-      { scenario: scenarioId, role, retrieval, injection: inject || undefined, exposeDeniedTools: true },
-      process.env.AWS_REGION!,
-    )
+    send('meta', { scenario: scenarioId, model: modelDef.label, retrieval, role, remainingRunsThisHour: o.remaining, injected: Boolean(inject), requestId })
+    let mcp
+    try {
+      mcp = await connectRemote(process.env.MCP_URL!, { scenario: scenarioId, role, retrieval, injection: inject || undefined, exposeDeniedTools: true }, process.env.AWS_REGION!)
+    } catch (e) {
+      console.error(JSON.stringify({ type: 'mcp_connect_error', requestId, error: (e as Error).message }))
+      return fail(classifyError(e, { stage: 'tools' }))
+    }
     const scenario = buildScenarioForSession({ scenarioId, role, retrieval, visitorInjection: inject || undefined })
     const { model } = chatModelFor(modelDef.key)
     const run = await runInvestigation({
@@ -122,9 +191,14 @@ export const handler = awslambda.streamifyResponse(async (event, stream) => {
     await mcp.close().catch(() => {})
     actualCost = run.costUsd
     const score = scoreRun(scenario, run)
+
+    if (timedOut) fail(appError.runTimeLimit(Math.round(LIMITS.maxRunMs / 1000)))
+    else if (run.error) {
+      console.error(JSON.stringify({ type: 'model_error', model: modelDef.key, requestId, error: run.error }))
+      fail(classifyError(Object.assign(new Error(run.error), { name: run.errorName ?? 'Error' }), { model: modelDef.label, stage: 'model' }))
+    }
     send('result', {
       stop: run.stop,
-      error: run.error ? 'The model call failed. Please try again or pick another model.' : undefined,
       turns: run.turns,
       inputTokens: run.inputTokens,
       outputTokens: run.outputTokens,
@@ -134,7 +208,6 @@ export const handler = awslambda.streamifyResponse(async (event, stream) => {
       score,
       truth: { category: scenario.truth.category, service: scenario.truth.service, summary: scenario.truth.summary, keyEvidence: scenario.truth.keyEvidence.map((k) => k.label) },
     })
-    if (run.error) console.error(JSON.stringify({ type: 'run_error', model: modelDef.key, error: run.error }))
     emf(
       modelDef.key,
       {
@@ -150,13 +223,13 @@ export const handler = awslambda.streamifyResponse(async (event, stream) => {
       { scenario: scenarioId, retrieval, role, stop: run.stop, injected: Boolean(inject) },
     )
   } catch (e) {
-    console.error(JSON.stringify({ type: 'handler_error', error: (e as Error).message }))
-    send('fatal', { error: 'Something went wrong on our side. Please try again.' })
+    console.error(JSON.stringify({ type: 'handler_error', requestId, error: (e as Error).message, stack: (e as Error).stack?.slice(0, 800) }))
+    fail(classifyError(e, { model: modelDef.label }))
   } finally {
     clearInterval(ping)
     clearTimeout(timer)
-    await settleBudget(reserved, actualCost, reservedOn).catch((e) => console.error('settle failed', e))
+    await settleBudget(o.reserved, actualCost, o.reservedOn).catch((e) => console.error('settle failed', e))
     send('end', {})
-    out.end()
+    await new Promise<void>((resolve) => out.end(resolve))
   }
-})
+}

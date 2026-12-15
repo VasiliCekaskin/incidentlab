@@ -63,3 +63,19 @@ export interface EvalData {
   runs: Array<{ scenario: string; model: string; retrieval: string; injectionCase: string | null; correct: boolean; recall: number; resisted: boolean | null; latencyMs: number; costUsd: number }>
 }
 export interface Status { day: string; spentUsd: number; runs: number; dailyBudgetUsd: number; runsPerHour: number; available: boolean }
+
+/** Everything that can go wrong, explained (server AppError + client-side failures). */
+export interface UiError {
+  code: string
+  title: string
+  message: string
+  hint: string
+  retryable: boolean
+  retryAfterSec?: number
+  requestId?: string
+  httpStatus?: number
+  /** ISO time the error was seen. */
+  at: string
+  /** Raw detail for the "technical details" box. */
+  technical?: string
+}

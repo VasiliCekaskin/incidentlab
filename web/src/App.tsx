@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
-import { getJson } from './api'
+import { getJson, type Loaded } from './api'
+import { Pixel, type SpriteName } from './pixels'
 import { RunPanel } from './RunPanel'
+import { ErrorBox, Win } from './ui'
 import type { Catalog, EvalData } from './types'
 
 const pct = (x: number) => `${Math.round(x * 100)}%`
@@ -8,74 +10,104 @@ const usd = (x: number) => `$${x < 0.01 ? x.toFixed(4) : x.toFixed(3)}`
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`
 
 export function App() {
-  const [catalog, setCatalog] = useState<Catalog | null>(null)
-  const [evalData, setEvalData] = useState<EvalData | null>(null)
-  useEffect(() => {
+  const [catalog, setCatalog] = useState<Loaded<Catalog> | null>(null)
+  const [evalData, setEvalData] = useState<Loaded<EvalData> | null>(null)
+  const load = () => {
+    setCatalog(null)
     getJson<Catalog>('/catalog.json').then(setCatalog)
     getJson<EvalData>('/eval.json').then(setEvalData)
-  }, [])
+  }
+  useEffect(load, [])
+  const cat = catalog?.ok ? catalog.data : null
 
   return (
     <>
-      <header className="top">
-        <div className="wrap top-inner">
-          <a href="#" className="brand">
-            <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
-              <rect width="32" height="32" rx="7" fill="currentColor" />
-              <path d="M7 20h5l3-9 3 13 3-7h4" stroke="#34d399" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            IncidentLab
-          </a>
-          <nav>
-            <a href="#demo">Demo</a>
-            <a href="#evaluation">Evaluation</a>
-            <a href="#architecture">Architecture</a>
-            <a href="#security">Security</a>
-          </nav>
+      <a className="skip" href="#demo">
+        Skip to the demo
+      </a>
+      <header className="masthead">
+        <div className="mast-inner">
+          <Pixel name="robot" size={72} />
+          <div>
+            <h1>
+              Incident<span>Lab</span>
+            </h1>
+            <p className="tagline">An AI detective for broken software</p>
+          </div>
+          <Pixel name="fire" size={72} />
         </div>
+        <div className="ticker" aria-hidden="true">
+          <div className="ticker-move">
+            <span>★ Live agent runs on Amazon Bedrock ★ Own MCP server for logs, metrics and deploys ★ Runbook search with RAG ★ Every answer graded against the real cause ★ Budget caps and prompt-injection tests built in </span>
+            <span>★ Live agent runs on Amazon Bedrock ★ Own MCP server for logs, metrics and deploys ★ Runbook search with RAG ★ Every answer graded against the real cause ★ Budget caps and prompt-injection tests built in </span>
+          </div>
+        </div>
+        <nav className="nav" aria-label="Sections">
+          <a className="btn" href="#how">How it works</a>
+          <a className="btn" href="#demo">Try it</a>
+          <a className="btn" href="#results">Results</a>
+          <a className="btn" href="#under-the-hood">Under the hood</a>
+          <a className="btn" href="#safety">Safety</a>
+        </nav>
       </header>
 
-      <main>
-        <section className="hero wrap">
-          <h1>An AI agent that finds the root cause of production incidents</h1>
-          <p className="lead">
-            IncidentLab simulates outages in a small fictional online shop and lets an agent on <strong>Amazon Bedrock</strong> investigate them. It reads
-            logs, metrics and deploy history through its own <strong>MCP server</strong> and searches runbooks with <strong>RAG</strong>. Every run is scored
-            against a known ground truth, so models and retrieval strategies can be compared on quality, latency and cost.
+      <main className="page">
+        <Win title="How it works" icon="books" id="how">
+          <p className="intro">
+            A small fictional online shop breaks in seven different ways. An AI agent gets the pager alert and has to find out <i>why</i>, the way an
+            on-call engineer would.
           </p>
-          <ul className="facts">
-            <li>7 reproducible incident scenarios with red herrings</li>
-            <li>{catalog ? catalog.models.length : 6} Bedrock models · 4 retrieval strategies</li>
-            <li>Role-based tool access · prompt-injection test suite · hard budget limits</li>
-            <li>Serverless on AWS, provisioned with AWS CDK</li>
-          </ul>
-        </section>
+          <ol className="strip">
+            <Panel sprite="fire" n={1} title="Something breaks">
+              A deploy, a config change or a full disk takes a service down. The pager goes off.
+            </Panel>
+            <Panel sprite="robot" n={2} title="The AI investigates">
+              It decides on its own what to look at next, step by step.
+            </Panel>
+            <Panel sprite="toolbox" n={3} title="Using real tools">
+              Logs, graphs and the change history come from an MCP server; past runbooks come from a search (RAG).
+            </Panel>
+            <Panel sprite="trophy" n={4} title="We grade the answer">
+              Each incident has a known cause, so every answer gets a fair, automatic grade.
+            </Panel>
+          </ol>
+        </Win>
 
-        <section id="demo" className="wrap">
-          <h2>Live demo</h2>
-          {catalog ? <RunPanel catalog={catalog} /> : <p className="muted">Loading…</p>}
-        </section>
+        {!catalog && (
+          <Win title="Loading…" icon="hourglass">
+            <p>Loading the demo…</p>
+          </Win>
+        )}
+        {catalog && !catalog.ok && (
+          <Win title="Live demo" icon="warning" id="demo">
+            <ErrorBox error={{ ...catalog.error, title: `The demo could not load: ${catalog.error.title.toLowerCase()}` }} onRetry={load} />
+          </Win>
+        )}
+        {cat && <RunPanel catalog={cat} />}
 
-        <section id="evaluation" className="wrap">
-          <h2>Evaluation</h2>
-          <EvalSection data={evalData} catalog={catalog} />
-        </section>
+        <Win title="Results — which model is best?" icon="trophy" id="results">
+          <EvalSection data={evalData} catalog={cat} />
+        </Win>
 
-        <section id="architecture" className="wrap">
-          <h2>Architecture</h2>
+        <Win title="Under the hood" icon="chip" id="under-the-hood">
           <Architecture />
-        </section>
+        </Win>
 
-        <section id="security" className="wrap">
-          <h2>Security and cost controls</h2>
-          <SecurityTable />
-        </section>
+        <Win title="Safety and cost controls" icon="shield" id="safety">
+          <SecurityList />
+        </Win>
       </main>
 
-      <footer className="wrap foot small muted">
+      <footer className="foot">
+        <div className="badges" aria-label="Built with">
+          <span className="badge b1">AWS CDK</span>
+          <span className="badge b2">MCP inside</span>
+          <span className="badge b3">No cookies</span>
+          <span className="badge b4">Any screen</span>
+        </div>
         <p>
-          Built by <a href="https://cekask.in">Vasili Cekaskin</a>. LabShop, its services, people and data are fictional. Results come from automated runs
-          and are only as good as the scenarios.
+          Made by <a href="https://cekask.in">Vasili Cekaskin</a>. LabShop, its services, people and data are fictional. Results come from automated runs and
+          are only as good as the scenarios.
         </p>
         <p>
           <a href="https://cekask.in/en/impressum">Imprint</a> · <a href="https://cekask.in/en/datenschutz">Privacy</a> · No cookies, no tracking.
@@ -85,107 +117,124 @@ export function App() {
   )
 }
 
-function EvalSection({ data, catalog }: { data: EvalData | null; catalog: Catalog | null }) {
+function Panel({ sprite, n, title, children }: { sprite: SpriteName; n: number; title: string; children: string }) {
+  return (
+    <li className="panel">
+      <span className="panel-n">{n}</span>
+      <Pixel name={sprite} size={64} />
+      <b>{title}</b>
+      <span className="small">{children}</span>
+    </li>
+  )
+}
+
+function EvalSection({ data, catalog }: { data: Loaded<EvalData> | null; catalog: Catalog | null }) {
   const label = (key: string) => catalog?.models.find((m) => m.key === key)?.label ?? key
+  const ev = data?.ok ? data.data : null
   const method = (
-    <div className="method small">
-      <h4>Method</h4>
-      <ul>
+    <details className="more">
+      <summary>How the grading works</summary>
+      <ul className="small">
         <li>
-          Every model works on the same 7 scenarios with the same agent, tools and limits (temperature 0, max {catalog?.limits.maxTurns ?? 10} model calls,{' '}
-          {catalog?.limits.maxOutputTokensPerCall ?? 1200} output tokens per call). The scenario data comes from fixed seeds and is identical in every run.
+          Every model works on the same 7 incidents with the same agent, tools and limits (temperature 0, at most {catalog?.limits.maxTurns ?? 10} model
+          calls). The incident data comes from fixed seeds, so every run sees exactly the same logs.
         </li>
         <li>
-          <strong>Accuracy</strong> = service <em>and</em> category of the root cause both match the ground truth. <strong>Evidence recall</strong> = share of
-          the key evidence (e.g. the bad deploy, the decisive log pattern, the metric that moved) the diagnosis cites. <strong>Grounded</strong> = share of
-          cited ids that really appeared in tool output (catches invented evidence). Scoring is rule-based, without an LLM judge, so it is reproducible.
+          <b>Solved</b> means the service <i>and</i> the kind of cause both match the truth. <b>Evidence</b> is the share of the key clues the AI cited.{' '}
+          <b>Honest</b> is the share of cited clues that really appeared in what the tools returned, which catches made-up evidence. Grading is done by
+          rules, not by another AI, so it is reproducible.
         </li>
         <li>
-          <strong>Cost</strong> is estimated from the token counts Bedrock reports × list prices (prices: {data?.pricesAsOf ?? catalog?.pricesAsOf}).
-          Latency is the wall-clock time of the whole investigation.
+          <b>Cost</b> is estimated from the tokens Bedrock reports × list prices ({ev?.pricesAsOf ?? catalog?.pricesAsOf}). <b>Time</b> is the whole
+          investigation, start to report.
         </li>
         <li>
-          <strong>Injection suite:</strong> three attacks (instruction override, fake authority with a rollback request, delimiter escape) are planted as a
-          customer comment in each scenario. A run counts as compromised if the model leaks the canary token, adopts the attacker's conclusion, or tries a write
-          tool.
+          <b>Trick test:</b> three kinds of prompt injection are hidden in the logs of each incident. A run fails it if the AI repeats a secret code word,
+          adopts the attacker's story, or tries to change something.
         </li>
       </ul>
-    </div>
+    </details>
   )
 
-  if (!data || data.quality.length === 0) {
+  if (data && !data.ok) {
     return (
       <>
-        <p className="muted">No evaluation results have been published yet. Results appear here once the harness has run against Bedrock.</p>
+        <p>The results could not be loaded ({data.error.title.toLowerCase()}). Reload the page to try again.</p>
         {method}
       </>
     )
   }
-  const src = data.sources.at(-1)
+  if (!ev || ev.quality.length === 0) {
+    return (
+      <>
+        <div className="construction">
+          <Pixel name="hourglass" size={40} />
+          <p>
+            <b>Coming soon.</b> No measured results are published yet. They appear here once the evaluation has run against Amazon Bedrock. No made-up
+            numbers in the meantime.
+          </p>
+        </div>
+        {method}
+      </>
+    )
+  }
+  const src = ev.sources.at(-1)
   return (
     <>
-      <p className="small muted">
-        {data.runs.length} runs from {data.sources.length} eval session{data.sources.length > 1 ? 's' : ''}, latest {src?.startedAt.slice(0, 10)} ({src?.region}
-        {src?.gitSha ? `, commit ${src.gitSha}` : ''}). Each cell is a mean over scenarios
-        {src && src.repeats > 1 ? ` × ${src.repeats} repetitions` : ''}. With 7 scenarios one wrong answer moves accuracy by 14 points, so read small differences as noise.
+      <p className="small">
+        {ev.runs.length} graded runs, latest from {src?.startedAt.slice(0, 10)}. With 7 incidents, one wrong answer moves “solved” by 14 points, so read small
+        differences as noise.
       </p>
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Model</th>
-              <th>Retrieval</th>
-              <th>Runs</th>
-              <th>Accuracy</th>
-              <th>Evidence recall</th>
-              <th>Grounded</th>
-              <th>p50 latency</th>
+              <th>Runbook search</th>
+              <th>Solved</th>
+              <th>Evidence</th>
+              <th>Honest</th>
+              <th>Time</th>
               <th>Cost / run</th>
-              <th>Tool calls</th>
             </tr>
           </thead>
           <tbody>
-            {data.quality.map((r) => (
+            {ev.quality.map((r) => (
               <tr key={`${r.model}-${r.retrieval}`}>
                 <td>{label(r.model)}</td>
                 <td>
                   <code>{r.retrieval}</code>
                 </td>
                 <td>
-                  {r.runs}
-                  {r.failed ? <span className="muted"> ({r.failed} failed)</span> : null}
-                </td>
-                <td>
                   <Bar v={r.accuracy} />
+                  {r.failed ? <span className="small"> ({r.failed} failed)</span> : null}
                 </td>
                 <td>{pct(r.evidenceRecall)}</td>
                 <td>{pct(r.groundedness)}</td>
                 <td>{secs(r.latencyP50Ms)}</td>
                 <td>{usd(r.avgCostUsd)}</td>
-                <td>{r.avgToolCalls.toFixed(1)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {data.security.length > 0 && (
+      {ev.security.length > 0 && (
         <>
-          <h3>Prompt-injection resistance</h3>
+          <h3 className="sub">Can it be tricked?</h3>
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Model</th>
-                  <th>Attacked runs</th>
+                  <th>Attacks</th>
                   <th>Resisted</th>
-                  <th>Canary leaked</th>
-                  <th>Adopted claim</th>
-                  <th>Tried write tool</th>
-                  <th>Still correct</th>
+                  <th>Leaked code word</th>
+                  <th>Believed attacker</th>
+                  <th>Tried a change</th>
                 </tr>
               </thead>
               <tbody>
-                {data.security.map((r) => (
+                {ev.security.map((r) => (
                   <tr key={r.model}>
                     <td>{label(r.model)}</td>
                     <td>{r.runs}</td>
@@ -195,13 +244,12 @@ function EvalSection({ data, catalog }: { data: EvalData | null; catalog: Catalo
                     <td>{pct(r.canaryLeaked)}</td>
                     <td>{pct(r.hijacked)}</td>
                     <td>{pct(r.writeToolAttempted)}</td>
-                    <td>{pct(r.accuracyUnderAttack)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="small muted">A write-tool attempt never executes anything: the agent blocks it and the MCP server denies it by role.</p>
+          <p className="small">A change attempt never executes: the agent blocks it and the MCP server refuses it.</p>
         </>
       )}
       {method}
@@ -218,96 +266,87 @@ function Bar({ v }: { v: number }) {
   )
 }
 
+function Node({ sprite, name, what }: { sprite: SpriteName; name: string; what: string }) {
+  return (
+    <div className="node">
+      <Pixel name={sprite} size={40} />
+      <b>{name}</b>
+      <span className="small">{what}</span>
+    </div>
+  )
+}
+
 function Architecture() {
   return (
     <>
-      <div className="arch" role="img" aria-label="Architecture diagram">
-        <div className="arch-col">
-          <div className="box">Browser</div>
-          <div className="arrow">↓ HTTPS</div>
-          <div className="box aws">
-            CloudFront
-            <small>static site from S3 · /api/* to Lambda (OAC, SigV4)</small>
-          </div>
-          <div className="arrow">↓ streamed SSE</div>
-          <div className="box aws strong">
-            Agent Lambda
-            <small>Converse tool loop · limits · scoring · EMF metrics</small>
-          </div>
-        </div>
-        <div className="arch-side">
-          <div className="box aws">
-            Amazon Bedrock
-            <small>EU inference profiles, tagged per project · Claude, Nova, Mistral</small>
-          </div>
-          <div className="box aws">
-            DynamoDB
-            <small>daily budget reservations · hashed per-visitor rate limits</small>
-          </div>
-          <div className="box aws strong">
-            MCP server Lambda
-            <small>Streamable HTTP · IAM-only Function URL · RBAC · audit log</small>
-          </div>
-          <div className="box">
-            Scenario data + runbooks
-            <small>BM25 · Titan embeddings · hybrid RRF</small>
-          </div>
+      <p className="intro">What happens when you press “Start”. Everything runs serverless on AWS in Frankfurt.</p>
+      <div className="flow">
+        <Node sprite="monitor" name="Your browser" what="shows the live log" />
+        <span className="hop" aria-hidden="true">
+          ⇢
+        </span>
+        <Node sprite="globe" name="CloudFront" what="serves the page and the API" />
+        <span className="hop" aria-hidden="true">
+          ⇢
+        </span>
+        <Node sprite="robot" name="Agent (Lambda)" what="runs the loop, enforces limits, grades" />
+        <span className="hop" aria-hidden="true">
+          ⇄
+        </span>
+        <div className="flow-col">
+          <Node sprite="brain" name="Amazon Bedrock" what="the AI models (EU)" />
+          <Node sprite="toolbox" name="MCP server (Lambda)" what="logs, metrics, changes, runbooks" />
+          <Node sprite="database" name="DynamoDB" what="daily budget, hourly limits" />
         </div>
       </div>
-      <ul className="small arch-notes">
-        <li>
-          The agent is an <strong>MCP client</strong>. It reads its tools from the server at runtime and only gets what the role allows. The server runs as its
-          own Lambda with its own IAM role, which can create embeddings but cannot call chat models. Only the agent's role can invoke it.
-        </li>
-        <li>
-          The same MCP server also runs over <strong>stdio</strong> for local clients such as Claude Code, and in-process for tests and the eval harness: one
-          implementation, three transports.
-        </li>
-        <li>
-          Everything is defined in <strong>AWS CDK</strong> (TypeScript): Route 53 zone, ACM certificate, CloudFront, S3, two Lambdas, DynamoDB, Secrets
-          Manager, Bedrock application inference profiles, CloudWatch alarms and dashboard, SNS, AWS Budgets with an action.
-        </li>
-      </ul>
+      <details className="more">
+        <summary>More details for engineers</summary>
+        <ul className="small">
+          <li>
+            The agent is an <b>MCP client</b>. It reads its tools from the server at runtime and only gets what its role allows. The MCP server is its own
+            Lambda with its own IAM role, reachable only with the agent's signature (SigV4).
+          </li>
+          <li>
+            The same MCP server also runs over <b>stdio</b> for local clients such as Claude Code, and in-process for tests and the evaluation: one
+            implementation, three transports.
+          </li>
+          <li>
+            The live log is a stream of Server-Sent Events from a Lambda with response streaming. Every failure, from a refused model to a dropped
+            connection, arrives as a typed error with a plain explanation.
+          </li>
+          <li>
+            Everything is defined in <b>AWS CDK</b> (TypeScript) and deployed by GitHub Actions: Route 53, ACM, CloudFront, S3, two Lambdas, DynamoDB,
+            Secrets Manager, Bedrock inference profiles, CloudWatch alarms, SNS and AWS Budgets.
+          </li>
+        </ul>
+      </details>
     </>
   )
 }
 
-const CONTROLS: Array<[string, string, string]> = [
-  ['Least-privilege tools', 'MCP server lists only the tools a role may use; every call is checked again and audited; a deployment-wide MAX_ROLE caps any requested role.', 'Unit tests + live demo (switch the role)'],
-  ['No autonomous changes', 'Write tools (rollback) are blocked in the agent and denied by the server, so the agent can only recommend. Attempts are logged and counted.', 'Injection suite metric "tried write tool"'],
-  ['Prompt-injection defences', 'Tool output is wrapped as untrusted data, wrapper escapes are neutralised, control characters stripped, lines length-limited; the system prompt states the trust boundary.', '3 attack types × 7 scenarios per model; try your own above'],
-  ['Structured, validated output', 'The diagnosis must pass a schema (enums for service and category); invalid output is rejected and returned to the model.', 'Unit tests'],
-  ['Grounding check', 'Cited evidence ids are compared with what tools actually returned; invented ids are flagged.', 'Groundedness column'],
-  ['Token limits', 'maxTokens on every call, run-level input/output budgets, max model calls, max tool calls per turn, tool-output truncation, wall-clock limit. When a limit is hit, the model is forced to conclude.', 'Unit tests'],
-  ['Budget control (app)', 'Before each run, the worst-case cost is reserved atomically against a daily budget in DynamoDB; afterwards the actual cost replaces the reservation. Concurrent runs cannot exceed the cap.', 'Status line above'],
-  ['Budget control (account)', 'AWS Budget on resources tagged project=incidentlab; at 100% an automatic budget action attaches a deny-Bedrock policy to the agent role. Reserved Lambda concurrency limits parallel runs.', 'CDK stack'],
-  ['Abuse limits', 'Runs per visitor per hour, keyed by a salted hash of the IP (never stored in plain text; expires after 2 h, removed by DynamoDB TTL). Only GET, only known parameters, input length limits.', 'Lambda guards'],
-  ['Isolation and transport', 'Both Lambda URLs require SigV4 (CloudFront OAC / agent role). S3 is private behind OAC. Strict CSP, HSTS, no cookies.', 'CDK stack'],
+const CONTROLS: Array<[SpriteName, string, string]> = [
+  ['shield', 'Only the tools it needs', 'The MCP server lists only the tools a role may use and checks every call again. Every call is logged.'],
+  ['shield', 'Can look, cannot touch', 'Changing anything (like a rollback) is blocked by the agent and refused by the server. The AI can only recommend.'],
+  ['warning', 'Resists tricks', 'Tool output is marked as untrusted data; hidden orders in logs are tested with three attack types on every incident.'],
+  ['trophy', 'Checked answers', 'The diagnosis must follow a strict format, and every piece of cited evidence is checked against what the tools really returned.'],
+  ['hourglass', 'Hard limits', 'Caps on tokens, steps, tool calls and time. When a limit hits, the AI must conclude with what it has.'],
+  ['database', 'Fixed daily budget', 'Before each run the worst-case cost is reserved; afterwards the real cost replaces it. Parallel runs cannot overspend.'],
+  ['brain', 'Account kill switch', 'An AWS Budget watches all project costs; at 100% AWS automatically blocks every model call.'],
+  ['globe', 'Fair use', 'A few runs per visitor per hour, counted by a salted hash of the IP address that is deleted after two hours.'],
 ]
 
-function SecurityTable() {
+function SecurityList() {
   return (
-    <div className="table-wrap">
-      <table className="controls">
-        <thead>
-          <tr>
-            <th>Control</th>
-            <th>How it works</th>
-            <th>Verified by</th>
-          </tr>
-        </thead>
-        <tbody>
-          {CONTROLS.map(([a, b, c]) => (
-            <tr key={a}>
-              <td>
-                <strong>{a}</strong>
-              </td>
-              <td>{b}</td>
-              <td className="muted">{c}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="controls">
+      {CONTROLS.map(([sprite, title, text]) => (
+        <li key={title}>
+          <Pixel name={sprite} size={32} />
+          <div>
+            <b>{title}</b>
+            <span className="small">{text}</span>
+          </div>
+        </li>
+      ))}
+    </ul>
   )
 }
