@@ -11,6 +11,7 @@
     "mcp:stdio": "tsx src/mcp/stdio.ts",
     "agent": "tsx src/cli/run.ts",
     "eval": "tsx src/eval/cli.ts",
+    "readme:results": "tsx src/eval/readme.ts",
     "embed": "tsx src/rag/build-embeddings.ts",
     "models:check": "tsx src/cli/check-models.ts",
     "web:dev": "vite --config web/vite.config.ts",

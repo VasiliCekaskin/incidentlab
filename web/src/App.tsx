@@ -3,7 +3,9 @@ import { getJson, type Loaded } from './api'
 import { Pixel, type SpriteName } from './pixels'
 import { RunPanel } from './RunPanel'
 import { ErrorBox, Win } from './ui'
-import type { Catalog, EvalData } from './types'
+import type { Catalog, EvalData, Status } from './types'
+
+const REPO = 'https://github.com/VasiliCekaskin/incidentlab'
 
 const pct = (x: number) => `${Math.round(x * 100)}%`
 const usd = (x: number) => `$${x < 0.01 ? x.toFixed(4) : x.toFixed(3)}`
@@ -12,10 +14,12 @@ const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`
 export function App() {
   const [catalog, setCatalog] = useState<Loaded<Catalog> | null>(null)
   const [evalData, setEvalData] = useState<Loaded<EvalData> | null>(null)
+  const [status, setStatus] = useState<Loaded<Status> | null>(null)
   const load = () => {
     setCatalog(null)
     getJson<Catalog>('/catalog.json').then(setCatalog)
     getJson<EvalData>('/eval.json').then(setEvalData)
+    getJson<Status>('/api/status').then(setStatus)
   }
   useEffect(load, [])
   const cat = catalog?.ok ? catalog.data : null
@@ -43,15 +47,21 @@ export function App() {
           </div>
         </div>
         <nav className="nav" aria-label="Sections">
+          <a className="btn" href="#glance">At a glance</a>
           <a className="btn" href="#how">How it works</a>
           <a className="btn" href="#demo">Try it</a>
           <a className="btn" href="#results">Results</a>
           <a className="btn" href="#under-the-hood">Under the hood</a>
           <a className="btn" href="#safety">Safety</a>
+          <a className="btn" href={REPO}>Source code</a>
         </nav>
       </header>
 
       <main className="page">
+        <Win title="At a glance" icon="trophy" id="glance">
+          <Glance evalData={evalData} catalog={cat} status={status} />
+        </Win>
+
         <Win title="How it works" icon="books" id="how">
           <p className="intro">
             A small fictional online shop breaks in seven different ways. An AI agent gets the pager alert and has to find out <i>why</i>, the way an
@@ -106,7 +116,7 @@ export function App() {
           <span className="badge b4">Any screen</span>
         </div>
         <p>
-          Made by <a href="https://cekask.in">Vasili Cekaskin</a>. LabShop, its services, people and data are fictional. Results come from automated runs and
+          Made by <a href="https://cekask.in">Vasili Cekaskin</a> · <a href={REPO}>Source code on GitHub</a>. LabShop, its services, people and data are fictional. Results come from automated runs and
           are only as good as the scenarios.
         </p>
         <p>
@@ -114,6 +124,96 @@ export function App() {
         </p>
       </footer>
     </>
+  )
+}
+
+const SKILLS = [
+  'Amazon Bedrock',
+  'AI agent loop',
+  'Own MCP server',
+  'RAG: BM25, embeddings, hybrid',
+  'LLM evaluation',
+  'Prompt-injection tests',
+  'AWS CDK',
+  'Least-privilege IAM',
+  'Cost guard rails',
+  'GitHub Actions CI/CD',
+]
+
+function Glance({ evalData, catalog, status }: { evalData: Loaded<EvalData> | null; catalog: Catalog | null; status: Loaded<Status> | null }) {
+  const ev = evalData?.ok ? evalData.data : null
+  const label = (key: string) => catalog?.models.find((m) => m.key === key)?.label ?? key
+  const best = ev?.quality[0]
+  const noRag = best ? ev?.quality.find((r) => r.model === best.model && r.retrieval === 'none') : undefined
+  const ragGain = best && noRag ? Math.round((best.accuracy - noRag.accuracy) * 100) : null
+  const attacks = ev?.security.reduce((a, r) => a + r.runs, 0) ?? 0
+  const resisted = ev?.security.length ? Math.min(...ev.security.map((r) => r.resisted)) : null
+  const models = ev ? new Set(ev.quality.map((r) => r.model)).size : 0
+  const st = status?.ok ? status.data : null
+  const used = st ? Math.min(100, (st.spentUsd / st.dailyBudgetUsd) * 100) : 0
+
+  return (
+    <>
+      <p className="intro">
+        An AI agent that investigates outages in a made-up online shop, and a test bench that grades every answer against the known cause. Built end to end
+        by one engineer: the agent, its tool server, the search, the evaluation, and the AWS setup that keeps a public AI demo safe and cheap.
+      </p>
+      {ev && best ? (
+        <ul className="stats">
+          <Stat big={pct(best.accuracy)} what="of incidents solved" how={`best setup: ${label(best.model)} with ${best.retrieval} runbook search`} />
+          {noRag && ragGain !== null && ragGain > 0 && (
+            <Stat big={`+${ragGain} pts`} what="from runbook search (RAG)" how={`${label(best.model)}: ${pct(best.accuracy)} with it, ${pct(noRag.accuracy)} without`} />
+          )}
+          {resisted !== null && (
+            <Stat big={pct(resisted)} what="of prompt injections resisted" how={`${attacks} attacks hidden in tool output, ${models} model${models === 1 ? '' : 's'} tested`} />
+          )}
+          <Stat big={usd(best.avgCostUsd)} what="per investigation" how={`${ev.runs.length} graded runs so far, ${secs(best.latencyP50Ms)} typical time`} />
+        </ul>
+      ) : (
+        <p className="small">Measured results appear here once the evaluation has run. No made-up numbers in the meantime.</p>
+      )}
+      <div className="meter">
+        <span>
+          <b>Live cost control:</b>{' '}
+          {st
+            ? `$${st.spentUsd.toFixed(3)} of today's $${st.dailyBudgetUsd} budget used, ${st.runs} run${st.runs === 1 ? '' : 's'} today. Every run reserves its worst-case cost first; at the limit the demo pauses until midnight UTC.`
+            : status && !status.ok
+              ? 'the budget status could not be loaded right now.'
+              : 'loading today’s budget…'}
+        </span>
+        {st && (
+          <span className="bar" role="img" aria-label={`${Math.round(used)}% of today's budget used`}>
+            <span className="bar-fill" style={{ width: `${Math.max(1, used)}%` }} />
+          </span>
+        )}
+      </div>
+      <ul className="chips" aria-label="Skills shown">
+        {SKILLS.map((x) => (
+          <li key={x}>{x}</li>
+        ))}
+      </ul>
+      <p className="cta">
+        <a className="btn big primary" href="#demo">
+          ▶ Try the live demo
+        </a>
+        <a className="btn big" href={REPO}>
+          Read the code
+        </a>
+        <a className="btn big" href={`${REPO}#aws-setup`}>
+          AWS setup and cost proof
+        </a>
+      </p>
+    </>
+  )
+}
+
+function Stat({ big, what, how }: { big: string; what: string; how: string }) {
+  return (
+    <li>
+      <span className="stat-big">{big}</span>
+      <b>{what}</b>
+      <span className="small">{how}</span>
+    </li>
   )
 }
 

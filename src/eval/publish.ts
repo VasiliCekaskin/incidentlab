@@ -2,17 +2,16 @@
  * Prepares static data for the website: the public scenario catalog, the
  * model registry, and the merged evaluation results (only real runs; if
  * nothing was evaluated yet the site says so).
- * Merging: for each (model, retrieval, scenario, injectionCase) the newest run
- * set wins, so separate eval invocations (e.g. one per model) combine.
+ * Merging rules: see merge.ts.
  */
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { scenarioCatalog } from '../scenarios'
 import { DEFAULT_MODEL_KEY, MODELS, PRICES_AS_OF } from '../config/models'
 import { DEMO_DEFAULTS, LIMITS } from '../config/limits'
 import { RETRIEVAL_STRATEGIES } from '../rag/retrieval'
 import { ROLES, TOOL_MIN_ROLE } from '../mcp/rbac'
 import { qualityTable, securityTable } from './aggregate'
-import type { EvalReport, EvalRun } from './types'
+import { loadMergedRuns } from './merge'
 
 mkdirSync('web/public', { recursive: true })
 writeFileSync(
@@ -30,23 +29,7 @@ writeFileSync(
   }),
 )
 
-const files = readdirSync('eval/results')
-  .filter((f) => f.endsWith('.json') && !f.endsWith('.partial.json'))
-  .sort()
-const reports = files.map((f) => ({ file: f, report: JSON.parse(readFileSync(`eval/results/${f}`, 'utf8')) as EvalReport }))
-const latest = new Map<string, { file: string; runs: EvalRun[] }>()
-for (const { file, report } of reports) {
-  // Group this report's runs by combination; newer files overwrite older ones.
-  for (const r of report.runs) {
-    const key = `${r.model}|${r.retrieval}|${r.scenario}|${r.injectionCase ?? ''}`
-    const cur = latest.get(key)
-    if (!cur || cur.file !== file) latest.set(key, { file, runs: [r] })
-    else cur.runs.push(r)
-  }
-}
-const runs = [...latest.values()].flatMap((x) => x.runs)
-const usedFiles = new Set([...latest.values()].map((x) => x.file))
-const metas = reports.filter((r) => usedFiles.has(r.file)).map((r) => r.report.meta)
+const { runs, metas } = loadMergedRuns()
 writeFileSync(
   'web/public/eval.json',
   JSON.stringify({
@@ -60,4 +43,4 @@ writeFileSync(
     })),
   }),
 )
-console.log(`published catalog + ${runs.length} eval runs from ${usedFiles.size} result file(s)`)
+console.log(`published catalog + ${runs.length} eval runs from ${metas.length} result file(s)`)

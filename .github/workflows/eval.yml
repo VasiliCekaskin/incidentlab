@@ -80,19 +80,38 @@ jobs:
           pnpm eval "${args[@]}" | tee eval.log
           { echo "## Evaluation"; echo '```'; tail -60 eval.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      # Keep the raw results even if committing fails.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: eval/results/*.json
+          if-no-files-found: ignore
+
+      # main may have moved while the eval ran: put the new result files on
+      # top of the latest main, rebuild the README table from all results,
+      # push; retry if someone pushed in between.
       - name: Commit results
         id: commit
         run: |
-          git add eval/results/
-          if git diff --cached --quiet; then
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -z "$(git status --porcelain eval/results/)" ]; then
             echo "::warning::No result file was written."
             echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "eval: ${IN_MODELS} / ${IN_RETRIEVAL} (run ${GITHUB_RUN_ID})"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          mkdir -p "$RUNNER_TEMP/results" && cp eval/results/*.json "$RUNNER_TEMP/results/"
+          for attempt in 1 2 3; do
+            git fetch -q origin "$GITHUB_REF_NAME"
+            git reset -q --hard "origin/$GITHUB_REF_NAME"
+            cp "$RUNNER_TEMP/results/"*.json eval/results/
+            pnpm readme:results
+            git add eval/results/ README.md
+            git commit -q -m "eval: ${IN_MODELS} / ${IN_RETRIEVAL} (run ${GITHUB_RUN_ID})"
+            if git push -q origin "HEAD:$GITHUB_REF_NAME"; then break; fi
+            if [ "$attempt" = 3 ]; then echo "::error::Could not push the results; download the eval-results artifact."; exit 1; fi
+          done
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   # Pushes made with GITHUB_TOKEN do not trigger deploy.yml, so deploy here.
