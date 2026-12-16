@@ -82,7 +82,7 @@ stack exists, the domain is never detached again.
 First run:
 
 1. GitHub repo → Settings → Secrets and variables → Actions → **Secrets**: `MY_AWS_ACCESS_KEY`,
-   `MY_AWS_SECRET_KEY` (an IAM user with only the policy in `infra/iam/ci-user-policy.json`: it can assume the
+   `MY_AWS_SECRET_KEY` (an IAM user with only the policy in `infra/iam/ci-user-policy.json`, pasted as its inline policy. IAM allows 2,048 characters there without whitespace and the file uses about 2,000, so for more models make it a customer managed policy (limit 6,144). It can assume the
    CDK bootstrap roles, read the stack outputs and call the project's Bedrock models). Optional
    **variable** `ALARM_EMAIL` overrides `alarmEmail` from `cdk.json`.
 2. Bedrock: Anthropic models need the one-time use-case form (Bedrock console → Model catalog → any
