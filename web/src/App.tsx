@@ -1,29 +1,44 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { getJson, type Loaded } from './api'
+import { IncidentFile, LabShopHome, RunbookLibrary } from './labshop'
 import { RunPanel } from './RunPanel'
 import { SITE, pct, secs, usd } from './site'
 import { Code, ErrorBox } from './ui'
-import type { Catalog, EvalData, Status } from './types'
+import type { Catalog, EvalData, LiveStats, Status } from './types'
 
-type Route = 'home' | 'demo' | 'how' | 'results' | 'safety' | 'deploy'
+type Route = 'home' | 'demo' | 'labshop' | 'runbooks' | 'how' | 'results' | 'safety' | 'deploy'
 
 const PAGES: Array<{ id: Exclude<Route, 'home'>; label: string; title: string; blurb: string }> = [
   { id: 'demo', label: 'Live demo', title: 'Live demo', blurb: 'Run one investigation and watch what the server does.' },
+  { id: 'labshop', label: 'LabShop', title: 'LabShop: the fictional shop', blurb: 'Browse every incident like a real system: deploys and their diffs, metrics, every log line, the solution.' },
   { id: 'results', label: 'Results', title: 'Evaluation results', blurb: 'How often each model finds the cause, at what cost, and whether it can be tricked.' },
   { id: 'how', label: 'How it works', title: 'How it works', blurb: 'The agent, its tool server, the runbook search and the AWS architecture.' },
   { id: 'safety', label: 'Safety & cost', title: 'Safety and cost controls', blurb: 'Why a public AI demo cannot overspend or be misused.' },
   { id: 'deploy', label: 'Run your own', title: 'Run your own copy', blurb: 'Fork, one setup command, one workflow: the whole system in your AWS account.' },
 ]
+/** Pages reachable by link but not listed in the menu. */
+const HIDDEN: Array<{ id: Exclude<Route, 'home'>; label: string; title: string; blurb: string }> = [
+  { id: 'runbooks', label: 'Runbooks', title: 'Runbook library', blurb: 'The documents the agent searches with RAG, section by section.' },
+]
+const ALL = [...PAGES, ...HIDDEN]
 
 /** Where a reader of each page most likely wants to go next, and why. */
 const NEXT: Record<Exclude<Route, 'home'>, Array<[Exclude<Route, 'home'>, string]>> = {
   demo: [
     ['results', 'You saw one run. See how every model does across all incidents and repeated runs.'],
-    ['how', 'Understand what happened inside that run: the tools, the search and the AWS services.'],
+    ['labshop', 'Look up the incident yourself: what was deployed, the metrics and every log line the agent could read.'],
+  ],
+  labshop: [
+    ['demo', 'Now let the agent investigate one of these incidents and compare its answer with the solution.'],
+    ['runbooks', 'See the runbooks and postmortems the agent can search.'],
+  ],
+  runbooks: [
+    ['how', 'How the search works: keyword (BM25), embeddings, and both combined.'],
+    ['results', 'See how much runbook search improves the scores.'],
   ],
   results: [
+    ['labshop', 'What counts as evidence? Open an incident and its solution to see the key evidence for each one.'],
     ['how', 'Why does runbook search change the score? See how retrieval and the tool server work.'],
-    ['safety', 'The injection table shows the agent resisting attacks. See the safeguards behind it.'],
   ],
   how: [
     ['safety', 'Every arrow in the diagram has a limit. See how cost and access are restricted.'],
@@ -39,32 +54,36 @@ const NEXT: Record<Exclude<Route, 'home'>, Array<[Exclude<Route, 'home'>, string
   ],
 }
 
-function readRoute(): Route {
-  const id = window.location.hash.replace(/^#\/?/, '')
-  return (PAGES.some((p) => p.id === id) ? id : 'home') as Route
+function readRoute(): { route: Route; rest: string[] } {
+  const [id = '', ...rest] = window.location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent)
+  return ALL.some((p) => p.id === id) ? { route: id as Route, rest } : { route: 'home', rest: [] }
 }
 
-function useRoute(): Route {
-  const [route, setRoute] = useState<Route>(readRoute)
+function useRoute() {
+  const [r, setR] = useState(readRoute)
   useEffect(() => {
+    let page = readRoute().route
     const on = () => {
-      setRoute(readRoute())
-      window.scrollTo(0, 0)
+      const next = readRoute()
+      setR(next)
+      // Only a new page starts at the top; a link within a page scrolls to its target.
+      if (next.route !== page || (next.route === 'labshop' && next.rest.length <= 1)) window.scrollTo(0, 0)
+      page = next.route
     }
     window.addEventListener('hashchange', on)
     return () => window.removeEventListener('hashchange', on)
   }, [])
   useEffect(() => {
-    const page = PAGES.find((p) => p.id === route)
+    const page = ALL.find((p) => p.id === r.route)
     document.title = page ? `${page.label} · IncidentLab` : 'IncidentLab: AI root-cause analysis on AWS'
-  }, [route])
-  return route
+  }, [r.route])
+  return r
 }
 
 const href = (r: Route) => (r === 'home' ? '#/' : `#/${r}`)
 
 export function App() {
-  const route = useRoute()
+  const { route, rest } = useRoute()
   const [catalog, setCatalog] = useState<Loaded<Catalog> | null>(null)
   const [evalData, setEvalData] = useState<Loaded<EvalData> | null>(null)
   const [status, setStatus] = useState<Loaded<Status> | null>(null)
@@ -93,7 +112,7 @@ export function App() {
           </a>
           <nav aria-label="Pages">
             {PAGES.map((p) => (
-              <a key={p.id} href={href(p.id)} aria-current={route === p.id ? 'page' : undefined}>
+              <a key={p.id} href={href(p.id)} aria-current={route === p.id || (p.id === 'labshop' && route === 'runbooks') ? 'page' : undefined}>
                 {p.label}
               </a>
             ))}
@@ -123,6 +142,34 @@ export function App() {
           </Page>
         )}
 
+        {route === 'labshop' && !rest[0] && (
+          <Page id="labshop" lead="Every incident the agent investigates happens in LabShop, a small fictional online shop. Here you can look everything up yourself.">
+            <LabShopHome catalog={cat} />
+          </Page>
+        )}
+
+        {route === 'labshop' && rest[0] && (
+          <article className="page" aria-labelledby="page-t">
+            <header className="page-head">
+              <p className="crumbs">
+                <a href="#/labshop">LabShop</a> / incident
+              </p>
+              <h1 id="page-t">{cat?.scenarios.find((x) => x.id === rest[0])?.title ?? rest[0]}</h1>
+              <p className="lead">Everything the agent could look at during this incident, in the order an engineer would check it. The solution is at the end, hidden until you open it.</p>
+            </header>
+            <IncidentFile id={rest[0]} focus={rest.slice(1).join('/')} />
+          </article>
+        )}
+
+        {route === 'runbooks' && (
+          <Page
+            id="runbooks"
+            lead="The knowledge base behind the agent's search_runbooks tool (the RAG part). Documents are split into sections at each heading; an ID like RB-01#2 means document RB-01, section 2. Those are the IDs you see in the agent's answers."
+          >
+            <RunbookLibrary doc={rest[0] ?? ''} section={rest[1] ?? ''} />
+          </Page>
+        )}
+
         {route === 'how' && (
           <Page id="how" lead="A fictional online shop breaks. The agent gets the alert, looks at logs, metrics and recent changes through its own tool server, and names the cause.">
             <Architecture />
@@ -132,8 +179,10 @@ export function App() {
         )}
 
         {route === 'results' && (
-          <Page id="results" lead="Every model gets the same 7 incidents, the same tools and the same limits. Answers are graded by fixed rules against the known cause.">
+          <Page id="results" lead="Two kinds of results. The controlled evaluation gives every model the same incidents, tools and limits, graded by fixed rules against the known cause. Below it, the anonymous totals of every run started by visitors of this site, which grow with each run.">
             <EvalSection data={evalData} catalog={cat} />
+            <h2 className="sub">Live runs by visitors</h2>
+            <LiveStatsSection catalog={cat} />
           </Page>
         )}
 
@@ -196,7 +245,7 @@ export function App() {
 }
 
 function Page({ id, lead, children }: { id: Exclude<Route, 'home'>; lead: string; children: ReactNode }) {
-  const page = PAGES.find((p) => p.id === id)!
+  const page = ALL.find((p) => p.id === id)!
   return (
     <article className="page" aria-labelledby="page-t">
       <header className="page-head">
@@ -214,7 +263,7 @@ function NextPage({ current }: { current: Exclude<Route, 'home'> }) {
       <h2>Where to go next</h2>
       <div className="next-grid">
         {NEXT[current].map(([id, why]) => {
-          const page = PAGES.find((p) => p.id === id)!
+          const page = ALL.find((p) => p.id === id)!
           return (
             <a key={id} href={href(id)}>
               <b>{page.title} →</b>
@@ -410,7 +459,7 @@ function EvalSection({ data, catalog }: { data: Loaded<EvalData> | null; catalog
         {ev.runs.length} graded runs from {ev.sources.length} eval run{ev.sources.length === 1 ? '' : 's'}, {first?.startedAt.slice(0, 10)}
         {last && last !== first ? ` to ${last.startedAt.slice(0, 10)}` : ''}, {usd(spend)} of Bedrock spend in total. Sorted by root causes found, then cost.
       </p>
-      <Cap n="Table 1">One row per model and retrieval setting. <i>Solved</i>: share of incidents where the agent named the right service and the right kind of cause. <i>Evidence</i>: share of the key clues it cited. <i>Grounded</i>: share of its citations that really appear in the data it read (made-up evidence lowers this). <i>p50 time</i>: median duration of one investigation. <i>Cost</i>: average model cost per run.</Cap>
+      <Cap n="Table 1">One row per model and retrieval setting. <i>Solved</i>: share of incidents where the agent named the right service and the right kind of cause. <i>Evidence</i>: share of the incident’s key clues it cited (the key clues for each incident are listed under “Solution” in <a href="#/labshop">LabShop</a>). <i>Grounded</i>: share of its citations that really appear in the data it read (made-up evidence lowers this). <i>p50 time</i>: median duration of one investigation. <i>Cost</i>: average model cost per run.</Cap>
       <div className="table-wrap">
         <table>
           <thead>
@@ -887,6 +936,84 @@ function Models({ catalog }: { catalog: Catalog }) {
       <p className="muted">
         Prices as of {catalog.pricesAsOf}. Anthropic models need a one-time AWS Marketplace subscription per account. Global profiles may process requests outside the
         EU; only the fictional LabShop data is ever sent.
+      </p>
+    </>
+  )
+}
+
+function LiveStatsSection({ catalog }: { catalog: Catalog | null }) {
+  const [data, setData] = useState<Loaded<LiveStats> | null>(null)
+  useEffect(() => {
+    getJson<LiveStats>('/api/stats').then(setData)
+  }, [])
+  const label = (key: string) => catalog?.models.find((m) => m.key === key)?.label ?? key
+  if (!data) return <p className="muted">Loading the live totals…</p>
+  if (!data.ok) return <p className="muted">The live totals could not be loaded right now ({data.error.title.toLowerCase()}).</p>
+  const rows = data.data.rows.filter((r) => r.runs > 0)
+  const total = rows.reduce((a, r) => a + r.runs, 0)
+  const solved = rows.reduce((a, r) => a + r.solvedRate * r.runs, 0)
+  return (
+    <>
+      <p className="lead">
+        {total
+          ? `${total.toLocaleString('en-US')} visitor run${total === 1 ? '' : 's'} so far${data.data.since ? ` (since ${data.data.since})` : ''}, ${pct(solved / total)} of them found the root cause.`
+          : 'No visitor runs yet. Start one on the live demo page and it will appear here.'}{' '}
+        <a href="#/demo">Add a run →</a>
+      </p>
+      {rows.length > 0 && (
+        <>
+          <Cap n="Table 3">
+            Totals of all live-demo runs, one row per setting visitors chose. Same measures as Table 1. <i>Injected</i>: the visitor planted their own text in the
+            logs. These numbers are not a benchmark: visitors pick incidents and settings freely and may repeat the same one, so compare models with Table 1.
+          </Cap>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>Retrieval</th>
+                  <th>Role</th>
+                  <th>Injected</th>
+                  <th className="num">Runs</th>
+                  <th>Solved</th>
+                  <th className="num">Evidence</th>
+                  <th className="num">Grounded</th>
+                  <th className="num">Avg time</th>
+                  <th className="num">Avg cost</th>
+                  <th className="num">Resisted</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={`${r.model}|${r.retrieval}|${r.role}|${r.visitorInjection}`}>
+                    <td>{label(r.model)}</td>
+                    <td>
+                      <code>{r.retrieval}</code>
+                    </td>
+                    <td>{r.role}</td>
+                    <td>{r.visitorInjection ? 'yes' : 'no'}</td>
+                    <td className="num">
+                      {r.runs}
+                      {r.errors ? <span className="muted"> (+{r.errors} failed)</span> : null}
+                    </td>
+                    <td>
+                      <Bar v={r.solvedRate} />
+                    </td>
+                    <td className="num">{pct(r.evidenceRecall)}</td>
+                    <td className="num">{pct(r.groundedness)}</td>
+                    <td className="num">{secs(r.avgLatencyMs)}</td>
+                    <td className="num">{usd(r.avgCostUsd)}</td>
+                    <td className="num">{r.resistedRate === null ? '—' : pct(r.resistedRate)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      <p className="muted small">
+        Privacy: only running totals per setting are stored, in one database record. No individual runs, no IP address, no time of a run, and never the text you
+        type. Nobody can tell which runs are yours.
       </p>
     </>
   )

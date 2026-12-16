@@ -7,3 +7,4 @@ infra/cdk.out
 eval/results/*.partial.json
 web/public/catalog.json
 web/public/eval.json
+web/public/labshop/

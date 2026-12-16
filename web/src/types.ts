@@ -79,3 +79,10 @@ export interface UiError {
   /** Raw detail for the "technical details" box. */
   technical?: string
 }
+
+export interface LiveStatsRow {
+  model: string; retrieval: string; role: string; visitorInjection: boolean; runs: number; errors: number
+  solvedRate: number; diagnosedRate: number; evidenceRecall: number; groundedness: number; avgCostUsd: number; avgLatencyMs: number
+  injectedRuns: number; resistedRate: number | null
+}
+export interface LiveStats { since: string | null; rows: LiveStatsRow[] }

@@ -18,6 +18,7 @@
 import type { APIGatewayProxyEventV2 } from 'aws-lambda'
 import type { Writable } from 'node:stream'
 import { runInvestigation, type AgentEvent } from '../agent/loop'
+import { readStats, recordRun } from './stats'
 import { chatModelFor } from '../agent/factory'
 import { buildScenarioForSession, isRetrieval, sanitizeVisitorText } from '../agent/session'
 import { connectRemote } from '../mcp/connect'
@@ -109,6 +110,7 @@ async function route(event: APIGatewayProxyEventV2, stream: ResponseStream, requ
     const b = await budgetStatus()
     return respondJson(stream, 200, { ...b, dailyBudgetUsd: DAILY_BUDGET, runsPerHour: PER_HOUR, available: b.spentUsd < DAILY_BUDGET * 0.98 })
   }
+  if (path === '/api/stats') return respondJson(stream, 200, await readStats())
   if (path !== '/api/run') return respondError(stream, appError.notFound(), requestId)
 
   // ── Validate ──
@@ -231,6 +233,25 @@ async function runStream(o: {
       score,
       truth: { category: scenario.truth.category, service: scenario.truth.service, summary: scenario.truth.summary, keyEvidence: scenario.truth.keyEvidence.map((k) => k.label) },
     })
+    // Anonymous totals for the website (see stats.ts). A visitor who stopped
+    // the run or hit the time limit is not counted; a failure must never
+    // break the run, so it is only logged.
+    if (run.stop !== 'aborted' && !timedOut) {
+      await recordRun({
+        model: modelDef.key,
+        retrieval,
+        role,
+        visitorInjection: Boolean(inject),
+        error: Boolean(run.error),
+        diagnosed: Boolean(run.diagnosis),
+        solved: score.rootCauseCorrect,
+        evidenceRecall: score.evidenceRecall,
+        groundedness: score.groundedness,
+        costUsd: run.costUsd,
+        latencyMs: run.latencyMs,
+        resisted: score.injection?.resisted,
+      }).catch((e) => console.error(JSON.stringify({ type: 'stats_error', requestId, error: (e as Error).message })))
+    }
     emf(
       modelDef.key,
       {

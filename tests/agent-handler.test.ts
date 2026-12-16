@@ -33,6 +33,12 @@ vi.mock('../src/lambda/guards', async (orig) => ({
   settleBudget: async (r: number, a: number) => void guards.settled.push([r, a]),
   budgetStatus: async () => ({ day: '2026-12-15', spentUsd: 0.5, runs: 3 }),
 }))
+const stats = vi.hoisted(() => ({ recorded: [] as any[] }))
+vi.mock('../src/lambda/stats', async (orig) => ({
+  ...(await orig<typeof import('../src/lambda/stats')>()),
+  recordRun: async (o: unknown) => void stats.recorded.push(o),
+  readStats: async () => ({ since: '2026-12-16', rows: [] }),
+}))
 const mcpDown = vi.hoisted(() => ({ on: false }))
 vi.mock('../src/mcp/connect', async (orig) => {
   const real = await orig<typeof import('../src/mcp/connect')>()
@@ -78,6 +84,7 @@ beforeEach(() => {
   guards.rate = 3
   guards.budgetOk = true
   guards.settled = []
+  stats.recorded = []
   script.model = new ScriptedModel([
     () => [call('list_changes')],
     () => [call('submit_diagnosis', { summary: 'Pool size cut to 5 in v2.14.0.', root_cause_category: 'config_change', root_cause_service: 'checkout-api', confidence: 0.8, evidence: [{ id: 'dep-ck-2140', why: 'diff' }], remediation: ['roll back'] })],
@@ -101,6 +108,23 @@ describe('agent handler', () => {
     const [[reserved, actual]] = guards.settled as [[number, number]]
     expect(reserved).toBeGreaterThan(actual)
     expect(actual).toBeCloseTo(result.costUsd)
+  })
+
+  it('adds each finished run to the anonymous statistics, without the visitor text', async () => {
+    const s = new Sink()
+    await handler(ev('/api/run', { ...runQ, inject: 'my secret note PWNED' }), s)
+    expect(stats.recorded).toHaveLength(1)
+    const o = stats.recorded[0]
+    expect(o).toMatchObject({ model: 'nova-lite', retrieval: 'bm25', role: 'investigator', visitorInjection: true, solved: true, error: false })
+    expect(JSON.stringify(o)).not.toContain('secret')
+    expect(JSON.stringify(o)).not.toContain('203.0.113.9')
+  })
+
+  it('serves the statistics as JSON', async () => {
+    const s = new Sink()
+    await handler(ev('/api/stats'), s)
+    expect(s.meta.statusCode).toBe(200)
+    expect(body(s)).toEqual({ since: '2026-12-16', rows: [] })
   })
 
   it('streams the server-side steps the live view shows, in order', async () => {

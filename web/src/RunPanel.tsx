@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, getJson, streamRun, type Loaded } from './api'
 import { pct, usd } from './site'
 import { ErrorBox } from './ui'
+import { Linkified } from './labshop'
 import type { Catalog, Diagnosis, RunResultEvent, Status, UiError } from './types'
 
 const STRATEGY_HELP: Record<string, string> = {
@@ -102,6 +103,7 @@ export function RunPanel({ catalog }: { catalog: Catalog }) {
   const [stages, setStages] = useState(freshStages)
   const [rows, setRows] = useState<Row[]>([])
   const [meta, setMeta] = useState<Meta>({})
+  const [ran, setRan] = useState<{ scenario: string; logsStable: boolean }>({ scenario: '', logsStable: true })
   const [turn, setTurn] = useState(0)
   const [usage, setUsage] = useState<{ inputTokens: number; outputTokens: number; costUsd: number } | null>(null)
   const [diagnosis, setDiagnosis] = useState<Diagnosis | null>(null)
@@ -144,6 +146,7 @@ export function RunPanel({ catalog }: { catalog: Catalog }) {
     setStages(freshStages())
     setRows([{ k: 'sys', at: 0, text: `GET /api/run · scenario=${scenario} model=${model} retrieval=${retrieval} role=${role}${injectOpen && inject.trim() ? ' inject=…' : ''}` }])
     setMeta({})
+    setRan({ scenario, logsStable: !(injectOpen && inject.trim()) })
     setTurn(0)
     setUsage(null)
     setDiagnosis(null)
@@ -404,7 +407,7 @@ export function RunPanel({ catalog }: { catalog: Catalog }) {
             {phase === 'idle' ? (
               <p className="run-empty">Nothing yet. Press “Run investigation” and the server’s events appear here as they arrive.</p>
             ) : (
-              <Timeline rows={rows} running={running} elapsed={elapsed} />
+              <Timeline rows={rows} running={running} elapsed={elapsed} ran={ran} />
             )}
           </div>
         </div>
@@ -445,7 +448,7 @@ export function RunPanel({ catalog }: { catalog: Catalog }) {
         />
       )}
 
-      {(diagnosis || (result && phase !== 'failed')) && <ReportCard d={diagnosis} result={result} />}
+      {(diagnosis || (result && phase !== 'failed')) && <ReportCard d={diagnosis} result={result} ran={ran} />}
       {phase === 'done' && result && (
         <p className="after-run">
           This was one run. <a href="#/results">See how every model scores over all incidents →</a>
@@ -476,7 +479,7 @@ function StatusLine({ status }: { status: Loaded<Status> | null }) {
   )
 }
 
-function Timeline({ rows, running, elapsed }: { rows: Row[]; running: boolean; elapsed: number }) {
+function Timeline({ rows, running, elapsed, ran }: { rows: Row[]; running: boolean; elapsed: number; ran: { scenario: string; logsStable: boolean } }) {
   const box = useRef<HTMLOListElement>(null)
   useEffect(() => {
     // Scroll inside the console only, never the page.
@@ -548,7 +551,15 @@ function Timeline({ rows, running, elapsed }: { rows: Row[]; running: boolean; e
                   </summary>
                   <pre>
                     {`→ tools/call ${r.name} ${JSON.stringify(r.input)}\n`}
-                    {r.result ? `← ${r.result.preview}${r.result.chars > r.result.preview.length ? `\n… (${num(r.result.chars - r.result.preview.length)} more chars sent to the model)` : ''}` : ''}
+                    {r.result ? (
+                      <>
+                        {'← '}
+                        <Linkified text={r.result.preview} scenario={ran.scenario} logsStable={ran.logsStable} />
+                        {r.result.chars > r.result.preview.length ? `\n… (${num(r.result.chars - r.result.preview.length)} more chars sent to the model)` : ''}
+                      </>
+                    ) : (
+                      ''
+                    )}
                   </pre>
                 </details>
                 <span className="tl-ms">{r.result?.ms ? dur(r.result.ms) : ''}</span>
@@ -576,7 +587,7 @@ function Mark({ ok, label }: { ok: boolean; label: string }) {
   )
 }
 
-function ReportCard({ d, result }: { d: Diagnosis | null; result: RunResultEvent | null }) {
+function ReportCard({ d, result, ran }: { d: Diagnosis | null; result: RunResultEvent | null; ran: { scenario: string; logsStable: boolean } }) {
   const s = result?.score
   const solved = Boolean(s?.rootCauseCorrect)
   return (
@@ -623,27 +634,49 @@ function ReportCard({ d, result }: { d: Diagnosis | null; result: RunResultEvent
       )}
 
       {d && (
-        <details className="more">
-          <summary>Evidence and recommended remediation</summary>
-          <div className="cols">
-            <div>
-              <h5>Evidence cited</h5>
-              <ul>
-                {d.evidence.map((e, i) => (
-                  <li key={i}>
-                    <code className={s?.ungrounded.includes(e.id) ? 'denied' : ''}>{e.id}</code> {e.why}
-                    {s?.ungrounded.includes(e.id) ? <b className="warn-text"> (not in any tool output)</b> : null}
-                  </li>
-                ))}
-              </ul>
-              {s && s.evidenceMissed.length > 0 && <p className="muted">Missed: {s.evidenceMissed.join('; ')}</p>}
-            </div>
-            <div>
-              <h5>Remediation (a human decides)</h5>
-              <ul>{d.remediation.map((r, i) => <li key={i}>{r}</li>)}</ul>
-            </div>
+        <div className="evidence">
+          <h4>Evidence: what the agent points to as proof</h4>
+          <p className="cap">
+            Evidence are the items the agent cites to support its answer: log lines (<code>L-0412</code>), changes (<code>dep-…</code>, <code>cfg-…</code>,{' '}
+            <code>flag-…</code>), metrics (<code>M:service/metric</code>) and runbook sections (<code>RB-01#2</code>). The grader checks two things: did it cite the
+            incident’s <i>key evidence</i>, and does every cited ID really appear in what its tools returned (<i>grounded</i>)? Click an ID to look it up.
+            {!ran.logsStable && ' Log IDs are not linked for this run: your injected line shifted the numbering.'}
+          </p>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Cited</th>
+                  <th>Why the agent cites it</th>
+                  <th>Grounded</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.evidence.map((e, i) => {
+                  const bad = s?.ungrounded.includes(e.id)
+                  return (
+                    <tr key={i}>
+                      <td className="mono">
+                        <Linkified text={e.id} scenario={ran.scenario} logsStable={ran.logsStable} />
+                      </td>
+                      <td>{e.why}</td>
+                      <td className={bad ? 'warn-text' : ''}>{s ? (bad ? 'no: not in any tool output' : 'yes') : ''}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           </div>
-        </details>
+          {s && (
+            <p className="muted small">
+              Key evidence found: {s.evidenceFound.length ? s.evidenceFound.join('; ') : 'none'}.
+              {s.evidenceMissed.length > 0 && <> Missed: {s.evidenceMissed.join('; ')}.</>}{' '}
+              <a href={`#/labshop/${ran.scenario}/solution`}>See this incident’s key evidence →</a>
+            </p>
+          )}
+          <h4>Remediation the agent recommends (a human decides)</h4>
+          <ul>{d.remediation.map((r, i) => <li key={i}>{r}</li>)}</ul>
+        </div>
       )}
 
       {result && (

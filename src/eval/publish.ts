@@ -5,7 +5,8 @@
  * Merging rules: see merge.ts.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { scenarioCatalog } from '../scenarios'
+import { SERVICES, getScenario, listScenarioIds, scenarioCatalog } from '../scenarios'
+import { CORPUS, chunkCorpus } from '../rag/corpus'
 import { DEFAULT_MODEL_KEY, MODELS, PRICES_AS_OF } from '../config/models'
 import { DEMO_DEFAULTS, LIMITS } from '../config/limits'
 import { RETRIEVAL_STRATEGIES } from '../rag/retrieval'
@@ -28,6 +29,32 @@ writeFileSync(
     demo: DEMO_DEFAULTS,
   }),
 )
+
+// LabShop explorer: the fictional shop, every incident's full data and the
+// runbook library, so every evidence id the agent cites can be looked up.
+// The solution is included on purpose: the site shows it behind a spoiler,
+// and the live demo reveals it after each run anyway. Models never see the site.
+mkdirSync('web/public/labshop', { recursive: true })
+const chunks = chunkCorpus()
+writeFileSync(
+  'web/public/labshop/index.json',
+  JSON.stringify({
+    services: Object.values(SERVICES).map(({ name, description, owner, dependsOn }) => ({ name, description, owner, dependsOn })),
+    runbooks: CORPUS.map(({ id, title, kind }) => ({
+      id,
+      title,
+      kind,
+      chunks: chunks.filter((c) => c.docId === id).map(({ id: chunkId, heading, text }) => ({ id: chunkId, heading, text })),
+    })),
+  }),
+)
+for (const id of listScenarioIds()) {
+  const { title, difficulty, teaser, tags, alert, windowStart, windowEnd, logs, metrics, changes, truth, injection } = getScenario(id)
+  writeFileSync(
+    `web/public/labshop/${id}.json`,
+    JSON.stringify({ id, title, difficulty, teaser, tags, alert, windowStart, windowEnd, logs, metrics, changes, truth, hasBuiltInInjection: Boolean(injection) }),
+  )
+}
 
 const { runs, metas } = loadMergedRuns()
 writeFileSync(
