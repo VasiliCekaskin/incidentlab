@@ -175,3 +175,14 @@ export function chunkCorpus(docs: Doc[] = CORPUS): Chunk[] {
   }
   return chunks
 }
+
+/** One section returned by a search. Scores are specific to the ranking method. */
+export interface Hit {
+  chunk: Chunk
+  score: number
+}
+
+/** Include the document title and section heading in both kinds of search. */
+export function chunkText(chunk: Chunk): string {
+  return [chunk.title, chunk.heading, chunk.text].join('\n')
+}

@@ -19,6 +19,16 @@ Browser ──HTTPS──▶ CloudFront ──/api/* (OAC, SigV4)──▶ Agent
 Guards: DynamoDB (budget reservations, hashed rate limits) · AWS Budget + kill-switch action · alarms
 ```
 
+## Follow one investigation offline
+
+After `pnpm install`, run **`pnpm learn`**. A scripted chat model uses the real agent loop, MCP
+server and keyword search. Follow one checkout error from the log to a runbook section and a
+deployment diff. The command needs no AWS credentials.
+
+[Walk through MCP and RAG in the code](docs/rag-and-mcp.md) to see why the section ranked
+first. Then try `pnpm learn --retrieval none` and `pnpm learn --role viewer` to see which
+evidence disappears in each case.
+
 ## What is in here
 
 | Path | What |

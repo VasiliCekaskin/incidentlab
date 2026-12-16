@@ -7,6 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json && tsc --noEmit -p infra/tsconfig.json",
     "test": "vitest run",
+    "learn": "node --import tsx src/cli/learn.ts",
     "mcp:stdio": "tsx src/mcp/stdio.ts",
     "agent": "tsx src/cli/run.ts",
     "eval": "tsx src/eval/cli.ts",
