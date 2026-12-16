@@ -123,7 +123,9 @@ async function route(event: APIGatewayProxyEventV2, stream: ResponseStream, requ
 
   // ── Rate limit ──
   const ip = viewerIp(event.headers['cloudfront-viewer-address'], event.requestContext.http.sourceIp)
+  const tRate = Date.now()
   const remaining = await takeRateToken(await visitorKey(ip), PER_HOUR)
+  const rateMs = Date.now() - tRate
   if (remaining < 0) {
     emf(modelDef.key, { RateLimited: 1 }, {})
     return respondError(stream, appError.rateLimited(PER_HOUR), requestId)
@@ -131,12 +133,15 @@ async function route(event: APIGatewayProxyEventV2, stream: ResponseStream, requ
 
   // ── Budget reservation ──
   const reserved = worstCaseCostUsd(modelDef)
-  if (!(await reserveBudget(reserved, DAILY_BUDGET))) {
+  const tReserve = Date.now()
+  const ok = await reserveBudget(reserved, DAILY_BUDGET)
+  const reserveMs = Date.now() - tReserve
+  if (!ok) {
     emf(modelDef.key, { BudgetRejected: 1 }, {})
     return respondError(stream, appError.budgetExhausted(), requestId)
   }
   const reservedOn = new Date().toISOString().slice(0, 10)
-  await runStream({ stream, requestId, scenarioId, modelDef, retrieval, role, inject, remaining, reserved, reservedOn })
+  await runStream({ stream, requestId, scenarioId, modelDef, retrieval, role, inject, remaining, reserved, reservedOn, rateMs, reserveMs })
 }
 
 async function runStream(o: {
@@ -150,6 +155,8 @@ async function runStream(o: {
   remaining: number
   reserved: number
   reservedOn: string
+  rateMs: number
+  reserveMs: number
 }) {
   const { modelDef, scenarioId, retrieval, role, inject, requestId } = o
   const out = awslambda.HttpResponseStream.from(o.stream, {
@@ -171,7 +178,21 @@ async function runStream(o: {
 
   let actualCost = 0
   try {
-    send('meta', { scenario: scenarioId, model: modelDef.label, retrieval, role, remainingRunsThisHour: o.remaining, injected: Boolean(inject), requestId })
+    send('meta', {
+      scenario: scenarioId,
+      model: modelDef.label,
+      retrieval,
+      role,
+      remainingRunsThisHour: o.remaining,
+      injected: Boolean(inject),
+      requestId,
+      region: process.env.AWS_REGION,
+      profileId: modelDef.profileId,
+      reservedUsd: o.reserved,
+      rateLimitMs: o.rateMs,
+      reserveMs: o.reserveMs,
+    })
+    const tMcp = Date.now()
     let mcp
     try {
       mcp = await connectRemote(process.env.MCP_URL!, { scenario: scenarioId, role, retrieval, injection: inject || undefined, exposeDeniedTools: true }, process.env.AWS_REGION!)
@@ -179,6 +200,7 @@ async function runStream(o: {
       console.error(JSON.stringify({ type: 'mcp_connect_error', requestId, error: (e as Error).message }))
       return fail(classifyError(e, { stage: 'tools' }))
     }
+    send('mcp', { ms: Date.now() - tMcp, transport: 'Lambda function URL, SigV4-signed' })
     const scenario = buildScenarioForSession({ scenarioId, role, retrieval, visitorInjection: inject || undefined })
     const { model } = chatModelFor(modelDef.key)
     const run = await runInvestigation({
@@ -229,7 +251,14 @@ async function runStream(o: {
   } finally {
     clearInterval(ping)
     clearTimeout(timer)
-    await settleBudget(o.reserved, actualCost, o.reservedOn).catch((e) => console.error('settle failed', e))
+    const settled = await settleBudget(o.reserved, actualCost, o.reservedOn).then(
+      () => true,
+      (e) => {
+        console.error('settle failed', e)
+        return false
+      },
+    )
+    send('settled', { reservedUsd: o.reserved, actualUsd: actualCost, ok: settled })
     send('end', {})
     await new Promise<void>((resolve) => out.end(resolve))
   }

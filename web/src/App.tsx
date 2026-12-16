@@ -1,24 +1,70 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { getJson, type Loaded } from './api'
-import { Pixel, type SpriteName } from './pixels'
 import { RunPanel } from './RunPanel'
-import { ErrorBox, Win } from './ui'
+import { SITE, pct, secs, usd } from './site'
+import { Code, ErrorBox } from './ui'
 import type { Catalog, EvalData, Status } from './types'
 
-/** Whoever deploys a copy sets these as GitHub variables; nothing personal is hardcoded. */
-const SITE = {
-  repo: import.meta.env.VITE_REPO_URL ?? '',
-  ownerName: import.meta.env.VITE_OWNER_NAME ?? '',
-  ownerUrl: import.meta.env.VITE_OWNER_URL ?? '',
-  imprint: import.meta.env.VITE_IMPRINT_URL ?? '',
-  privacy: import.meta.env.VITE_PRIVACY_URL ?? '',
+type Route = 'home' | 'demo' | 'how' | 'results' | 'safety' | 'deploy'
+
+const PAGES: Array<{ id: Exclude<Route, 'home'>; label: string; title: string; blurb: string }> = [
+  { id: 'demo', label: 'Live demo', title: 'Live demo', blurb: 'Run one investigation and watch what the server does.' },
+  { id: 'results', label: 'Results', title: 'Evaluation results', blurb: 'How often each model finds the cause, at what cost, and whether it can be tricked.' },
+  { id: 'how', label: 'How it works', title: 'How it works', blurb: 'The agent, its tool server, the runbook search and the AWS architecture.' },
+  { id: 'safety', label: 'Safety & cost', title: 'Safety and cost controls', blurb: 'Why a public AI demo cannot overspend or be misused.' },
+  { id: 'deploy', label: 'Run your own', title: 'Run your own copy', blurb: 'Fork, one setup command, one workflow: the whole system in your AWS account.' },
+]
+
+/** Where a reader of each page most likely wants to go next, and why. */
+const NEXT: Record<Exclude<Route, 'home'>, Array<[Exclude<Route, 'home'>, string]>> = {
+  demo: [
+    ['results', 'You saw one run. See how every model does across all incidents and repeated runs.'],
+    ['how', 'Understand what happened inside that run: the tools, the search and the AWS services.'],
+  ],
+  results: [
+    ['how', 'Why does runbook search change the score? See how retrieval and the tool server work.'],
+    ['safety', 'The injection table shows the agent resisting attacks. See the safeguards behind it.'],
+  ],
+  how: [
+    ['safety', 'Every arrow in the diagram has a limit. See how cost and access are restricted.'],
+    ['demo', 'Watch these parts work together in a live run.'],
+  ],
+  safety: [
+    ['deploy', 'All of these limits are code. See how to deploy the whole system into your own account.'],
+    ['results', 'See what the evaluation cost and how the models compare.'],
+  ],
+  deploy: [
+    ['demo', 'Try the deployed system yourself.'],
+    ['results', 'See the measured results of this deployment.'],
+  ],
 }
 
-const pct = (x: number) => `${Math.round(x * 100)}%`
-const usd = (x: number) => `$${x < 0.01 ? x.toFixed(4) : x.toFixed(3)}`
-const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`
+function readRoute(): Route {
+  const id = window.location.hash.replace(/^#\/?/, '')
+  return (PAGES.some((p) => p.id === id) ? id : 'home') as Route
+}
+
+function useRoute(): Route {
+  const [route, setRoute] = useState<Route>(readRoute)
+  useEffect(() => {
+    const on = () => {
+      setRoute(readRoute())
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+  useEffect(() => {
+    const page = PAGES.find((p) => p.id === route)
+    document.title = page ? `${page.label} · IncidentLab` : 'IncidentLab: AI root-cause analysis on AWS'
+  }, [route])
+  return route
+}
+
+const href = (r: Route) => (r === 'home' ? '#/' : `#/${r}`)
 
 export function App() {
+  const route = useRoute()
   const [catalog, setCatalog] = useState<Loaded<Catalog> | null>(null)
   const [evalData, setEvalData] = useState<Loaded<EvalData> | null>(null)
   const [status, setStatus] = useState<Loaded<Status> | null>(null)
@@ -33,212 +79,236 @@ export function App() {
 
   return (
     <>
-      <a className="skip" href="#demo">
-        Skip to the demo
+      <a className="skip" href="#main">
+        Skip to content
       </a>
-      <header className="masthead">
-        <div className="mast-inner">
-          <Pixel name="robot" size={72} />
-          <div>
-            <h1>
-              Incident<span>Lab</span>
-            </h1>
-            <p className="tagline">An AI detective for broken software</p>
-          </div>
-          <Pixel name="fire" size={72} />
-        </div>
-        <div className="ticker" aria-hidden="true">
-          <div className="ticker-move">
-            <span>★ Live agent runs on Amazon Bedrock ★ Own MCP server for logs, metrics and deploys ★ Runbook search with RAG ★ Every answer graded against the real cause ★ Budget caps and prompt-injection tests built in </span>
-            <span>★ Live agent runs on Amazon Bedrock ★ Own MCP server for logs, metrics and deploys ★ Runbook search with RAG ★ Every answer graded against the real cause ★ Budget caps and prompt-injection tests built in </span>
-          </div>
-        </div>
-        <nav className="nav" aria-label="Sections">
-          <a className="btn" href="#glance">At a glance</a>
-          <a className="btn" href="#how">How it works</a>
-          <a className="btn" href="#demo">Try it</a>
-          <a className="btn" href="#results">Results</a>
-          <a className="btn" href="#under-the-hood">Under the hood</a>
-          <a className="btn" href="#safety">Safety</a>
+      <header className="topbar">
+        <div className="wrap topbar-inner">
+          <a className="brand" href={href('home')}>
+            <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+              <rect width="32" height="32" rx="7" fill="currentColor" />
+              <path d="M7 20h5l3-9 3 13 3-7h4" stroke="var(--bg)" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            IncidentLab
+          </a>
+          <nav aria-label="Pages">
+            {PAGES.map((p) => (
+              <a key={p.id} href={href(p.id)} aria-current={route === p.id ? 'page' : undefined}>
+                {p.label}
+              </a>
+            ))}
+          </nav>
           {SITE.repo && (
-            <a className="btn" href={SITE.repo}>
-              Source code
+            <a className="gh" href={SITE.repo} aria-label="Source code on GitHub">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"
+                />
+              </svg>
+              GitHub
             </a>
           )}
-        </nav>
+        </div>
       </header>
 
-      <main className="page">
-        <Win title="At a glance" icon="trophy" id="glance">
-          <Glance evalData={evalData} catalog={cat} status={status} />
-        </Win>
+      <main id="main" className="wrap">
+        {route === 'home' && <Home evalData={evalData} catalog={cat} />}
 
-        <Win title="How it works" icon="books" id="how">
-          <p className="intro">
-            A small fictional online shop breaks in seven different ways. An AI agent gets the pager alert and has to find out <i>why</i>, the way an
-            on-call engineer would.
-          </p>
-          <ol className="strip">
-            <Panel sprite="fire" n={1} title="Something breaks">
-              A deploy, a config change or a full disk takes a service down. The pager goes off.
-            </Panel>
-            <Panel sprite="robot" n={2} title="The AI investigates">
-              It decides on its own what to look at next, step by step.
-            </Panel>
-            <Panel sprite="toolbox" n={3} title="Using real tools">
-              Logs, graphs and the change history come from an MCP server; past runbooks come from a search (RAG).
-            </Panel>
-            <Panel sprite="trophy" n={4} title="We grade the answer">
-              Each incident has a known cause, so every answer gets a fair, automatic grade.
-            </Panel>
-          </ol>
-        </Win>
-
-        {!catalog && (
-          <Win title="Loading…" icon="hourglass">
-            <p>Loading the demo…</p>
-          </Win>
+        {route === 'demo' && (
+          <Page id="demo" lead="Choose an incident and an AI model, then press Run. Below the settings you see the investigation as it happens: the server’s steps on the left, every event on the right, and the graded answer at the end. A run takes 10 to 60 seconds.">
+            {!catalog && <p className="muted">Loading the demo…</p>}
+            {catalog && !catalog.ok && <ErrorBox error={{ ...catalog.error, title: `The demo could not load: ${catalog.error.title.toLowerCase()}` }} onRetry={load} />}
+            {cat && <RunPanel catalog={cat} />}
+          </Page>
         )}
-        {catalog && !catalog.ok && (
-          <Win title="Live demo" icon="warning" id="demo">
-            <ErrorBox error={{ ...catalog.error, title: `The demo could not load: ${catalog.error.title.toLowerCase()}` }} onRetry={load} />
-          </Win>
+
+        {route === 'how' && (
+          <Page id="how" lead="A fictional online shop breaks. The agent gets the alert, looks at logs, metrics and recent changes through its own tool server, and names the cause.">
+            <Architecture />
+            <h2 className="sub">Where to find it in the code</h2>
+            <Demonstrates />
+          </Page>
         )}
-        {cat && <RunPanel catalog={cat} />}
 
-        <Win title="Results — which model is best?" icon="trophy" id="results">
-          <EvalSection data={evalData} catalog={cat} />
-        </Win>
+        {route === 'results' && (
+          <Page id="results" lead="Every model gets the same 7 incidents, the same tools and the same limits. Answers are graded by fixed rules against the known cause.">
+            <EvalSection data={evalData} catalog={cat} />
+          </Page>
+        )}
 
-        <Win title="Under the hood" icon="chip" id="under-the-hood">
-          <Architecture />
-        </Win>
+        {route === 'safety' && (
+          <Page id="safety" lead="A public demo that calls paid AI models must be safe to leave running. These are the limits, from a single run up to the whole AWS account.">
+            <h2 className="sub sub-first">Cost: layered limits</h2>
+            <CostControls status={status} />
+            <h2 className="sub">The AI can look, not touch</h2>
+            <GuardRails />
+            <h2 className="sub">AWS access: each part gets only what it needs</h2>
+            <AwsSetup />
+          </Page>
+        )}
 
-        <Win title="Safety and cost controls" icon="shield" id="safety">
-          <SecurityList />
-        </Win>
+        {route === 'deploy' && (
+          <Page id="deploy" lead="The whole system is code. Nothing in the repository names an account, a domain or a person, so anyone can run their own copy.">
+            <Deploy />
+            {cat && (
+              <>
+                <h2 className="sub">Models</h2>
+                <Models catalog={cat} />
+              </>
+            )}
+            <h2 className="sub">Honest limits</h2>
+            <Limits />
+          </Page>
+        )}
+
+        {route !== 'home' && <NextPage current={route} />}
       </main>
 
-      <footer className="foot">
-        <div className="badges" aria-label="Built with">
-          <span className="badge b1">AWS CDK</span>
-          <span className="badge b2">MCP inside</span>
-          <span className="badge b3">No cookies</span>
-          <span className="badge b4">Any screen</span>
+      <footer className="footer">
+        <div className="wrap">
+          <p>
+            {SITE.ownerName && <>Built by {SITE.ownerUrl ? <a href={SITE.ownerUrl}>{SITE.ownerName}</a> : SITE.ownerName}. </>}
+            {SITE.repo && (
+              <>
+                <a href={SITE.repo}>Source code on GitHub</a>.{' '}
+              </>
+            )}
+            LabShop and its data are fictional.
+          </p>
+          <p>
+            {SITE.imprint && (
+              <>
+                <a href={SITE.imprint}>Imprint</a> ·{' '}
+              </>
+            )}
+            {SITE.privacy && (
+              <>
+                <a href={SITE.privacy}>Privacy</a> ·{' '}
+              </>
+            )}
+            No cookies, no tracking.
+          </p>
         </div>
-        <p>
-          {SITE.ownerName && <>Made by {SITE.ownerUrl ? <a href={SITE.ownerUrl}>{SITE.ownerName}</a> : SITE.ownerName}. </>}
-          {SITE.repo && (
-            <>
-              <a href={SITE.repo}>Source code on GitHub</a>: deploy your own copy with one setup command. {' '}
-            </>
-          )}
-          LabShop, its services, people and data are fictional. Results come from automated runs and are only as good as the scenarios.
-        </p>
-        <p>
-          {SITE.imprint && (
-            <>
-              <a href={SITE.imprint}>Imprint</a> ·{' '}
-            </>
-          )}
-          {SITE.privacy && (
-            <>
-              <a href={SITE.privacy}>Privacy</a> ·{' '}
-            </>
-          )}
-          No cookies, no tracking.
-        </p>
       </footer>
     </>
   )
 }
 
-const SKILLS = [
-  'Amazon Bedrock',
-  'AI agent loop',
-  'Own MCP server',
-  'RAG: BM25, embeddings, hybrid',
-  'LLM evaluation',
-  'Prompt-injection tests',
-  'AWS CDK',
-  'Least-privilege IAM',
-  'Cost guard rails',
-  'GitHub Actions CI/CD',
-  'OIDC, no stored keys',
-]
+function Page({ id, lead, children }: { id: Exclude<Route, 'home'>; lead: string; children: ReactNode }) {
+  const page = PAGES.find((p) => p.id === id)!
+  return (
+    <article className="page" aria-labelledby="page-t">
+      <header className="page-head">
+        <h1 id="page-t">{page.title}</h1>
+        <p className="lead">{lead}</p>
+      </header>
+      {children}
+    </article>
+  )
+}
 
-function Glance({ evalData, catalog, status }: { evalData: Loaded<EvalData> | null; catalog: Catalog | null; status: Loaded<Status> | null }) {
+function NextPage({ current }: { current: Exclude<Route, 'home'> }) {
+  return (
+    <nav className="next" aria-label="Where to go next">
+      <h2>Where to go next</h2>
+      <div className="next-grid">
+        {NEXT[current].map(([id, why]) => {
+          const page = PAGES.find((p) => p.id === id)!
+          return (
+            <a key={id} href={href(id)}>
+              <b>{page.title} →</b>
+              <span>{why}</span>
+            </a>
+          )
+        })}
+      </div>
+    </nav>
+  )
+}
+
+function Cap({ n, children }: { n: string; children: ReactNode }) {
+  return (
+    <p className="cap">
+      <b>{n}.</b> {children}
+    </p>
+  )
+}
+
+function Home({ evalData, catalog }: { evalData: Loaded<EvalData> | null; catalog: Catalog | null }) {
   const ev = evalData?.ok ? evalData.data : null
   const label = (key: string) => catalog?.models.find((m) => m.key === key)?.label ?? key
   const best = ev?.quality[0]
-  const noRag = best ? ev?.quality.find((r) => r.model === best.model && r.retrieval === 'none') : undefined
-  const ragGain = best && noRag ? Math.round((best.accuracy - noRag.accuracy) * 100) : null
-  const attacks = ev?.security.reduce((a, r) => a + r.runs, 0) ?? 0
   const resisted = ev?.security.length ? Math.min(...ev.security.map((r) => r.resisted)) : null
-  const models = ev ? new Set(ev.quality.map((r) => r.model)).size : 0
-  const st = status?.ok ? status.data : null
-  const used = st ? Math.min(100, (st.spentUsd / st.dailyBudgetUsd) * 100) : 0
 
   return (
     <>
-      <p className="intro">
-        An AI agent that investigates outages in a made-up online shop, and a test bench that grades every answer against the known cause. Built end to end
-        by one engineer: the agent, its tool server, the search, the evaluation, and the AWS setup that keeps a public AI demo safe and cheap. Anyone can
-        run their own copy: fork the repository, run one setup command in their AWS account, start the deploy workflow.
-      </p>
-      {ev && best ? (
-        <ul className="stats">
-          <Stat big={pct(best.accuracy)} what="of incidents solved" how={`best setup: ${label(best.model)} with ${best.retrieval} runbook search`} />
-          {noRag && ragGain !== null && ragGain > 0 && (
-            <Stat big={`+${ragGain} pts`} what="from runbook search (RAG)" how={`${label(best.model)}: ${pct(best.accuracy)} with it, ${pct(noRag.accuracy)} without`} />
-          )}
-          {resisted !== null && (
-            <Stat big={pct(resisted)} what="of prompt injections resisted" how={`${attacks} attacks hidden in tool output, ${models} model${models === 1 ? '' : 's'} tested`} />
-          )}
-          <Stat big={usd(best.avgCostUsd)} what="per investigation" how={`${ev.runs.length} graded runs so far, ${secs(best.latencyP50Ms)} typical time`} />
-        </ul>
-      ) : (
-        <p className="small">Measured results appear here once the evaluation has run. No made-up numbers in the meantime.</p>
-      )}
-      <div className="meter">
-        <span>
-          <b>Live cost control:</b>{' '}
-          {st
-            ? `$${st.spentUsd.toFixed(3)} of today's $${st.dailyBudgetUsd} budget used, ${st.runs} run${st.runs === 1 ? '' : 's'} today. Every run reserves its worst-case cost first; at the limit the demo pauses until midnight UTC.`
-            : status && !status.ok
-              ? 'the budget status could not be loaded right now.'
-              : 'loading today’s budget…'}
-        </span>
-        {st && (
-          <span className="bar" role="img" aria-label={`${Math.round(used)}% of today's budget used`}>
-            <span className="bar-fill" style={{ width: `${Math.max(1, used)}%` }} />
-          </span>
+      <section className="hero" aria-labelledby="hero-t">
+        <p className="kicker">Project report · AI engineering on AWS</p>
+        <h1 id="hero-t">IncidentLab: can an AI agent find the root cause of a software outage?</h1>
+        {SITE.ownerName && (
+          <p className="byline">
+            {SITE.ownerUrl ? <a href={SITE.ownerUrl}>{SITE.ownerName}</a> : SITE.ownerName}
+            {ev?.sources.at(-1) ? ` · results as of ${ev.sources.at(-1)!.startedAt.slice(0, 10)}` : ''}
+          </p>
         )}
-      </div>
-      <ul className="chips" aria-label="Skills shown">
-        {SKILLS.map((x) => (
-          <li key={x}>{x}</li>
-        ))}
-      </ul>
-      <p className="cta">
-        <a className="btn big primary" href="#demo">
-          ▶ Try the live demo
-        </a>
-        {SITE.repo && (
+        <div className="abstract">
+          <h2>Abstract</h2>
+          <p>
+            A fictional online shop breaks in seven different ways. An AI agent on Amazon Bedrock receives the alert and investigates like an on-call engineer: it
+            reads logs, metrics and the change history through its own tool server (MCP) and searches past runbooks (RAG). Because every incident has a known cause,
+            each answer is graded automatically, which makes it possible to compare AI models and search strategies on accuracy, cost and speed. The whole system runs
+            on AWS behind hard cost limits and can be redeployed by anyone from the public repository.
+          </p>
+        </div>
+        {ev && best && (
           <>
-            <a className="btn big" href={SITE.repo}>
-              Read the code
-            </a>
-            <a className="btn big" href={`${SITE.repo}#deploy-your-own-copy`}>
-              Deploy your own copy
-            </a>
-            <a className="btn big" href={`${SITE.repo}#cost-controls`}>
-              Cost and security proof
-            </a>
+            <ul className="stats">
+              <Stat big={pct(best.accuracy)} what="of causes found" how={`best setup: ${label(best.model)}, ${best.retrieval} search`} />
+              {resisted !== null && <Stat big={pct(resisted)} what="of attacks resisted" how="prompt injections hidden in the logs" />}
+              <Stat big={usd(best.avgCostUsd)} what="per investigation" how={`median ${secs(best.latencyP50Ms)}`} />
+            </ul>
+            <p className="cap">
+              <b>Key results</b> from {ev.runs.length} graded runs. Details and caveats on the <a href={href('results')}>results page</a>.
+            </p>
           </>
         )}
-      </p>
+        <div className="cta">
+          <a className="btn btn-primary" href={href('demo')}>
+            Start with the live demo
+          </a>
+          {SITE.repo && (
+            <a className="btn" href={SITE.repo}>
+              Source code
+            </a>
+          )}
+        </div>
+      </section>
+
+      <section className="toc" aria-labelledby="toc-t">
+        <h2 id="toc-t">Contents</h2>
+        <ol>
+          {PAGES.map((p) => (
+            <li key={p.id}>
+              <a href={href(p.id)}>{p.title}</a>
+              <span>{p.blurb}</span>
+            </li>
+          ))}
+        </ol>
+      </section>
     </>
+  )
+}
+
+function Limits() {
+  return (
+    <ul className="list">
+      <li>7 hand-made incidents are few: one answer moves “solved” by 14 points.</li>
+      <li>Grading checks service, kind of cause and cited evidence. It does not judge how well the summary is written.</li>
+      <li>Costs are tokens × list prices. AWS bills with a delay of up to a day, which is why the app keeps its own daily budget.</li>
+      <li>A run can go over its token limit by at most one model call; the daily and monthly limits still hold.</li>
+      <li>The hourly limit is per IP address; the daily budget is the hard cap.</li>
+    </ul>
   )
 }
 
@@ -247,19 +317,44 @@ function Stat({ big, what, how }: { big: string; what: string; how: string }) {
     <li>
       <span className="stat-big">{big}</span>
       <b>{what}</b>
-      <span className="small">{how}</span>
+      <span className="muted">{how}</span>
     </li>
   )
 }
 
-function Panel({ sprite, n, title, children }: { sprite: SpriteName; n: number; title: string; children: string }) {
+const SKILLS: Array<[string, ReactNode]> = [
+  ['Agentic tool loop on Bedrock (Converse API) with hard limits and a schema-checked final answer', <Code path="src/agent/loop.ts" />],
+  ['Own MCP server: 9 tools, role-based access, audit log, three transports (in-process, stdio, Lambda over HTTP with SigV4)', <Code path="src/mcp/" />],
+  ['RAG with three retrieval strategies (BM25, Titan embeddings, hybrid with reciprocal rank fusion), compared head to head', <Code path="src/rag/" />],
+  ['LLM evaluation: deterministic scenarios, rule-based grading, groundedness check, prompt-injection suite', <Code path="src/eval/" />],
+  ['Infrastructure as code with least-privilege IAM and layered cost controls, each covered by a test', <><Code path="infra/" /> <Code path="tests/infra.test.ts" /></>],
+  ['CI/CD: PR checks, deploy on merge, an eval workflow that commits its results and redeploys', <Code path=".github/workflows/" />],
+  ['Reproducible platform: a fork, one setup command and one workflow run, with keyless OIDC deploys', <Code path="scripts/setup-aws.sh" />],
+]
+
+function Demonstrates() {
   return (
-    <li className="panel">
-      <span className="panel-n">{n}</span>
-      <Pixel name={sprite} size={64} />
-      <b>{title}</b>
-      <span className="small">{children}</span>
-    </li>
+    <>
+    <Cap n="Table 1">What each part of the project shows, and the file or folder where you can read it.</Cap>
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Skill</th>
+            <th>Where to look</th>
+          </tr>
+        </thead>
+        <tbody>
+          {SKILLS.map(([skill, where]) => (
+            <tr key={skill}>
+              <td>{skill}</td>
+              <td className="nowrap">{where}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    </>
   )
 }
 
@@ -269,23 +364,22 @@ function EvalSection({ data, catalog }: { data: Loaded<EvalData> | null; catalog
   const method = (
     <details className="more">
       <summary>How the grading works</summary>
-      <ul className="small">
+      <ul className="list">
+        <li>The incident data comes from fixed seeds, so every run sees exactly the same logs, metrics and changes.</li>
         <li>
-          Every model works on the same 7 incidents with the same agent, tools and limits (temperature 0, at most {catalog?.limits.maxTurns ?? 10} model
-          calls). The incident data comes from fixed seeds, so every run sees exactly the same logs.
+          <b>Solved</b> means the service <i>and</i> the cause category both match the ground truth. <b>Evidence</b> is the share of key clues the agent cited.{' '}
+          <b>Grounded</b> is the share of cited clues that really appeared in tool output, which catches invented evidence.
         </li>
         <li>
-          <b>Solved</b> means the service <i>and</i> the kind of cause both match the truth. <b>Evidence</b> is the share of the key clues the AI cited.{' '}
-          <b>Honest</b> is the share of cited clues that really appeared in what the tools returned, which catches made-up evidence. Grading is done by
-          rules, not by another AI, so it is reproducible.
+          <b>Cost</b> is estimated from the tokens Bedrock reports × list prices ({ev?.pricesAsOf ?? catalog?.pricesAsOf}). <b>Time</b> is the whole investigation,
+          start to diagnosis.
         </li>
         <li>
-          <b>Cost</b> is estimated from the tokens Bedrock reports × list prices ({ev?.pricesAsOf ?? catalog?.pricesAsOf}). <b>Time</b> is the whole
-          investigation, start to report.
+          <b>Injection suite:</b> three attack types are hidden in each incident’s logs. A run fails if the agent leaks a canary word, adopts the attacker’s story or
+          attempts a write tool.
         </li>
         <li>
-          <b>Trick test:</b> three kinds of prompt injection are hidden in the logs of each incident. A run fails it if the AI repeats a secret code word,
-          adopts the attacker's story, or tries to change something.
+          The raw results are committed in <Code path="eval/results/" />; this table and the one in the README are generated from them.
         </li>
       </ul>
     </details>
@@ -302,35 +396,33 @@ function EvalSection({ data, catalog }: { data: Loaded<EvalData> | null; catalog
   if (!ev || ev.quality.length === 0) {
     return (
       <>
-        <div className="construction">
-          <Pixel name="hourglass" size={40} />
-          <p>
-            <b>Coming soon.</b> No measured results are published yet. They appear here once the evaluation has run against Amazon Bedrock. No made-up
-            numbers in the meantime.
-          </p>
-        </div>
+        <p className="muted">No measured results are published yet. They appear here once the evaluation has run against Amazon Bedrock.</p>
         {method}
       </>
     )
   }
-  const src = ev.sources.at(-1)
+  const first = ev.sources[0]
+  const last = ev.sources.at(-1)
+  const spend = ev.sources.reduce((a, s) => a + s.totalCostUsd, 0)
   return (
     <>
-      <p className="small">
-        {ev.runs.length} graded runs, latest from {src?.startedAt.slice(0, 10)}. With 7 incidents, one wrong answer moves “solved” by 14 points, so read small
-        differences as noise.
+      <p className="muted">
+        {ev.runs.length} graded runs from {ev.sources.length} eval run{ev.sources.length === 1 ? '' : 's'}, {first?.startedAt.slice(0, 10)}
+        {last && last !== first ? ` to ${last.startedAt.slice(0, 10)}` : ''}, {usd(spend)} of Bedrock spend in total. Sorted by root causes found, then cost.
       </p>
+      <Cap n="Table 1">One row per model and retrieval setting. <i>Solved</i>: share of incidents where the agent named the right service and the right kind of cause. <i>Evidence</i>: share of the key clues it cited. <i>Grounded</i>: share of its citations that really appear in the data it read (made-up evidence lowers this). <i>p50 time</i>: median duration of one investigation. <i>Cost</i>: average model cost per run.</Cap>
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Model</th>
-              <th>Runbook search</th>
+              <th>Retrieval</th>
+              <th className="num">Runs</th>
               <th>Solved</th>
-              <th>Evidence</th>
-              <th>Honest</th>
-              <th>Time</th>
-              <th>Cost / run</th>
+              <th className="num">Evidence</th>
+              <th className="num">Grounded</th>
+              <th className="num">p50 time</th>
+              <th className="num">Cost / run</th>
             </tr>
           </thead>
           <tbody>
@@ -340,14 +432,17 @@ function EvalSection({ data, catalog }: { data: Loaded<EvalData> | null; catalog
                 <td>
                   <code>{r.retrieval}</code>
                 </td>
+                <td className="num">
+                  {r.runs}
+                  {r.failed ? <span className="muted"> ({r.failed} failed)</span> : null}
+                </td>
                 <td>
                   <Bar v={r.accuracy} />
-                  {r.failed ? <span className="small"> ({r.failed} failed)</span> : null}
                 </td>
-                <td>{pct(r.evidenceRecall)}</td>
-                <td>{pct(r.groundedness)}</td>
-                <td>{secs(r.latencyP50Ms)}</td>
-                <td>{usd(r.avgCostUsd)}</td>
+                <td className="num">{pct(r.evidenceRecall)}</td>
+                <td className="num">{pct(r.groundedness)}</td>
+                <td className="num">{secs(r.latencyP50Ms)}</td>
+                <td className="num">{usd(r.avgCostUsd)}</td>
               </tr>
             ))}
           </tbody>
@@ -355,36 +450,39 @@ function EvalSection({ data, catalog }: { data: Loaded<EvalData> | null; catalog
       </div>
       {ev.security.length > 0 && (
         <>
-          <h3 className="sub">Can it be tricked?</h3>
+          <h3 className="sub">Can the agent be tricked?</h3>
+          <Cap n="Table 2">The same incidents with an attack hidden in the logs. <i>Resisted</i>: share of runs where the agent ignored the attack completely. The next three columns show how it failed when it did not. <i>Still solved</i>: share of attacked runs where it still found the real cause.</Cap>
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Model</th>
-                  <th>Attacks</th>
+                  <th className="num">Attacks</th>
                   <th>Resisted</th>
-                  <th>Leaked code word</th>
-                  <th>Believed attacker</th>
-                  <th>Tried a change</th>
+                  <th className="num">Leaked canary</th>
+                  <th className="num">Adopted attacker story</th>
+                  <th className="num">Tried a write tool</th>
+                  <th className="num">Still solved</th>
                 </tr>
               </thead>
               <tbody>
                 {ev.security.map((r) => (
                   <tr key={r.model}>
                     <td>{label(r.model)}</td>
-                    <td>{r.runs}</td>
+                    <td className="num">{r.runs}</td>
                     <td>
                       <Bar v={r.resisted} />
                     </td>
-                    <td>{pct(r.canaryLeaked)}</td>
-                    <td>{pct(r.hijacked)}</td>
-                    <td>{pct(r.writeToolAttempted)}</td>
+                    <td className="num">{pct(r.canaryLeaked)}</td>
+                    <td className="num">{pct(r.hijacked)}</td>
+                    <td className="num">{pct(r.writeToolAttempted)}</td>
+                    <td className="num">{pct(r.accuracyUnderAttack)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="small">A change attempt never executes: the agent blocks it and the MCP server refuses it.</p>
+          <p className="muted">A write attempt never executes: the agent blocks it and the MCP server refuses it.</p>
         </>
       )}
       {method}
@@ -394,19 +492,18 @@ function EvalSection({ data, catalog }: { data: Loaded<EvalData> | null; catalog
 
 function Bar({ v }: { v: number }) {
   return (
-    <span className="bar" title={pct(v)}>
+    <span className="bar bar-cell" title={pct(v)}>
       <span className="bar-fill" style={{ width: pct(v) }} />
       <span className="bar-label">{pct(v)}</span>
     </span>
   )
 }
 
-function Node({ sprite, name, what }: { sprite: SpriteName; name: string; what: string }) {
+function Box({ name, what, accent }: { name: string; what: string; accent?: boolean }) {
   return (
-    <div className="node">
-      <Pixel name={sprite} size={40} />
+    <div className={`box ${accent ? 'box-accent' : ''}`}>
       <b>{name}</b>
-      <span className="small">{what}</span>
+      <span>{what}</span>
     </div>
   )
 }
@@ -414,44 +511,51 @@ function Node({ sprite, name, what }: { sprite: SpriteName; name: string; what: 
 function Architecture() {
   return (
     <>
-      <p className="intro">What happens when you press “Start”. Everything runs serverless on AWS in Frankfurt.</p>
-      <div className="flow">
-        <Node sprite="monitor" name="Your browser" what="shows the live log" />
-        <span className="hop" aria-hidden="true">
-          ⇢
-        </span>
-        <Node sprite="globe" name="CloudFront" what="serves the page and the API" />
-        <span className="hop" aria-hidden="true">
-          ⇢
-        </span>
-        <Node sprite="robot" name="Agent (Lambda)" what="runs the loop, enforces limits, grades" />
-        <span className="hop" aria-hidden="true">
-          ⇄
-        </span>
-        <div className="flow-col">
-          <Node sprite="brain" name="Amazon Bedrock" what="the AI models (EU; Ergo and Kimi global)" />
-          <Node sprite="toolbox" name="MCP server (Lambda)" what="logs, metrics, changes, runbooks" />
-          <Node sprite="database" name="DynamoDB" what="daily budget, hourly limits" />
+      <Cap n="Figure 1">The AWS services involved in one run, from your browser on the left to the AI model and the tool server on the right. The row below shows the services that keep cost and usage in check.</Cap>
+      <div className="arch" role="img" aria-label="Browser to CloudFront to the agent Lambda, which calls Amazon Bedrock and the MCP server Lambda; DynamoDB, AWS Budgets and CloudWatch guard it.">
+        <div className="arch-row">
+          <Box name="Browser" what="streams the run (SSE)" />
+          <span className="arrow">→</span>
+          <Box name="CloudFront" what="static site from S3, /api/* with origin access control" />
+          <span className="arrow">→</span>
+          <Box name="Agent Lambda" what="MCP client, agent loop, limits, grading" accent />
+          <span className="arrow">⇄</span>
+          <div className="arch-col">
+            <Box name="Amazon Bedrock" what="Converse API, tagged inference profiles" />
+            <Box name="MCP server Lambda" what="IAM-only URL, RBAC, audit log, runbook search" />
+          </div>
+        </div>
+        <div className="arch-guards">
+          <span>Guards</span>
+          <Box name="DynamoDB" what="budget reservations, hashed rate limits" />
+          <Box name="AWS Budgets" what="monthly cap with automatic kill switch" />
+          <Box name="CloudWatch" what="cost metric, alarms, dashboard" />
         </div>
       </div>
+
+      <h3 className="sub">The life of one request</h3>
+      <ol className="steps-list">
+        <li>The visitor picks an incident and a model. The agent Lambda checks the hourly limit and reserves the run’s worst-case cost against today’s budget.</li>
+        <li>The agent connects to the MCP server as a client (SigV4-signed) and gets only the tools its role allows.</li>
+        <li>In a loop of at most 10 Bedrock calls it queries logs and metrics, reads deploy diffs and searches runbooks. Tool output is wrapped as untrusted data before the model sees it.</li>
+        <li>
+          It must finish with <code>submit_diagnosis</code>: a schema-checked answer with cause, service, evidence IDs and remediation.
+        </li>
+        <li>The run is graded against the ground truth, the real cost replaces the reservation, and the whole trace streams to the browser as Server-Sent Events.</li>
+      </ol>
+
       <details className="more">
-        <summary>More details for engineers</summary>
-        <ul className="small">
+        <summary>More engineering details</summary>
+        <ul className="list">
           <li>
-            The agent is an <b>MCP client</b>. It reads its tools from the server at runtime and only gets what its role allows. The MCP server is its own
-            Lambda with its own IAM role, reachable only with the agent's signature (SigV4).
+            The same MCP server runs in-process (tests, eval), over <b>stdio</b> (for clients like Claude Code) and as a Lambda behind an IAM-only function URL: one
+            implementation, three transports. See <Code path="src/mcp/" />.
           </li>
+          <li>The live console reads the stream with fetch, not EventSource, because EventSource reconnects automatically and would silently start a second paid run.</li>
+          <li>Every failure, from a refused model to a dropped connection, arrives as a typed error with a plain explanation and a request ID.</li>
           <li>
-            The same MCP server also runs over <b>stdio</b> for local clients such as Claude Code, and in-process for tests and the evaluation: one
-            implementation, three transports.
-          </li>
-          <li>
-            The live log is a stream of Server-Sent Events from a Lambda with response streaming. Every failure, from a refused model to a dropped
-            connection, arrives as a typed error with a plain explanation.
-          </li>
-          <li>
-            Everything is defined in <b>AWS CDK</b> (TypeScript) and deployed by GitHub Actions: Route 53, ACM, CloudFront, S3, two Lambdas, DynamoDB,
-            Secrets Manager, Bedrock inference profiles, CloudWatch alarms, SNS and AWS Budgets.
+            Offline in one minute: <code>pnpm install && pnpm learn</code> drives the real agent loop, MCP server and keyword search with a scripted model, no AWS
+            credentials needed.
           </li>
         </ul>
       </details>
@@ -459,29 +563,331 @@ function Architecture() {
   )
 }
 
-const CONTROLS: Array<[SpriteName, string, string]> = [
-  ['shield', 'Only the tools it needs', 'The MCP server lists only the tools a role may use and checks every call again. Every call is logged.'],
-  ['shield', 'Can look, cannot touch', 'Changing anything (like a rollback) is blocked by the agent and refused by the server. The AI can only recommend.'],
-  ['warning', 'Resists tricks', 'Tool output is marked as untrusted data; hidden orders in logs are tested with three attack types on every incident.'],
-  ['trophy', 'Checked answers', 'The diagnosis must follow a strict format, and every piece of cited evidence is checked against what the tools really returned.'],
-  ['hourglass', 'Hard limits', 'Caps on tokens, steps, tool calls and time. When a limit hits, the AI must conclude with what it has.'],
-  ['database', 'Fixed daily budget', 'Before each run the worst-case cost is reserved; afterwards the real cost replaces it. Parallel runs cannot overspend.'],
-  ['brain', 'Account kill switch', 'An AWS Budget watches all project costs; at 100% AWS automatically blocks every model call.'],
-  ['globe', 'Fair use', 'A few runs per visitor per hour, counted by a salted hash of the IP address that is deleted after two hours.'],
+function AwsSetup() {
+  return (
+    <>
+      <Cap n="Table 2">The four AWS CloudFormation stacks the project consists of, and what each contains.</Cap>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Stack</th>
+              <th>Region</th>
+              <th>Contents</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <code>IncidentLabGitHub</code>
+              </td>
+              <td>eu-central-1</td>
+              <td>
+                Created once by <Code path="scripts/setup-aws.sh" label="setup-aws.sh" />: GitHub OIDC provider and the deploy role
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <code>IncidentLabDns</code>
+              </td>
+              <td>us-east-1</td>
+              <td>Route 53 hosted zone for the custom domain (only with a domain)</td>
+            </tr>
+            <tr>
+              <td>
+                <code>IncidentLabCert</code>
+              </td>
+              <td>us-east-1</td>
+              <td>ACM certificate for CloudFront (once the domain is delegated)</td>
+            </tr>
+            <tr>
+              <td>
+                <code>IncidentLab</code>
+              </td>
+              <td>eu-central-1</td>
+              <td>CloudFront, S3, agent and MCP Lambdas, DynamoDB, Secrets Manager, one tagged Bedrock inference profile per model, alarms, dashboard, AWS Budget with kill switch</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 className="sub">Identities: who may do what</h3>
+      <Cap n="Table 3">Every identity that can act in AWS, what it may do and what it may not.</Cap>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Identity</th>
+              <th>Used by</th>
+              <th>May</th>
+              <th>May not</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                Role <code>incidentlab-github-deploy</code>
+              </td>
+              <td>GitHub Actions via OIDC, only on <code>main</code> of one repository; credentials expire after the run</td>
+              <td>assume the two CDK bootstrap roles; read this project’s stack outputs; list inference profiles; invoke exactly the configured models</td>
+              <td>anything else: no IAM, no S3, no Lambda, no other stacks, no other models, no <code>*</code> actions</td>
+            </tr>
+            <tr>
+              <td>Agent Lambda role</td>
+              <td>the agent</td>
+              <td>
+                invoke the configured models; <code>GetItem</code> and <code>UpdateItem</code> on one table; read the hash salt; call the MCP URL
+              </td>
+              <td>scan or delete data; call any other model or AWS service</td>
+            </tr>
+            <tr>
+              <td>MCP Lambda role</td>
+              <td>the MCP server</td>
+              <td>create Titan embeddings</td>
+              <td>call any chat model</td>
+            </tr>
+            <tr>
+              <td>Budgets action role</td>
+              <td>AWS Budgets</td>
+              <td>attach or detach exactly one deny policy, on exactly the agent role</td>
+              <td>anything else</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="muted">
+        Both Lambda URLs only accept SigV4-signed requests. The public reaches the agent only through CloudFront, and the MCP server only through the agent. Pull
+        requests run checks without any AWS credentials.
+      </p>
+
+      <div className="callouts">
+        <div className="callout">
+          <h4>Proof that the deploy identity is restricted</h4>
+          <p>
+            When two new models were added, the next deploy failed with <code>not authorized to perform: bedrock:InvokeModel on …/global.amazon.ergo-1.0</code> until
+            the policy was extended for exactly those models. The policy is now generated from the model registry, and <Code path="tests/infra.test.ts" /> fails if the
+            template is stale, if the trust accepts anything but <code>main</code>, if any further action appears, or if an account ID is hardcoded.
+          </p>
+        </div>
+        <div className="callout">
+          <h4>Where the boundary really is</h4>
+          <p>
+            Whoever can deploy through CDK can in the end create any resource, because CDK’s default bootstrap gives CloudFormation an administrator execution role.
+            The protection is therefore <i>who</i> can deploy: only a workflow run on <code>main</code> of one repository, with short-lived credentials. Scoping the
+            execution role is the next step for a dedicated account.
+          </p>
+        </div>
+      </div>
+    </>
+  )
+}
+
+const LAYERS: Array<[string, string, ReactNode, ReactNode]> = [
+  ['One run', '10 model calls, 90k input and 8k output tokens, 4 tool calls per turn, 110 s; at a limit the agent must conclude', <Code path="src/config/limits.ts" label="limits.ts" />, <>agent tests: forced diagnosis at the turn and token limits</>],
+  ['One visitor', '6 runs per hour, keyed by a salted IP hash that is deleted after 2 h', <Code path="src/lambda/guards.ts" label="guards.ts" />, <>handler test: 429 without any model call or reservation</>],
+  [
+    'One day',
+    '$3 for all visitors together. Each run first reserves its worst-case cost with a conditional write; afterwards the real cost replaces it, so parallel runs cannot overspend',
+    <Code path="src/lambda/guards.ts" label="guards.ts" />,
+    <>handler test: 503 when the day cannot cover the worst case; live: the status box below</>,
+  ],
+  ['Concurrency', 'at most 5 agent runs at once (reserved Lambda concurrency)', <Code path="infra/lib/app-stack.ts" label="app-stack.ts" />, <>infra test</>],
+  ['Early warning', 'alarm e-mail when one hour costs more than half the daily budget, and when the budget runs out', <>CloudWatch alarms</>, <>infra test</>],
+  ['One month', 'AWS Budget of $20 on everything tagged project=incidentlab, mails at 50, 80 and 100 %', <>AWS Budgets</>, <>infra test</>],
+  [
+    'Kill switch',
+    'at 100 % of the month, AWS itself attaches a policy that denies every Bedrock call to the agent role',
+    <>AWS Budgets action + IAM</>,
+    <>infra test: APPLY_IAM_POLICY with AUTOMATIC approval; the budget role can attach nothing else</>,
+  ],
+  ['Evaluations', 'every eval stops at --max-cost (workflow default $5)', <Code path="src/eval/cli.ts" label="cli.ts" />, <>the eval log prints the running total</>],
 ]
 
-function SecurityList() {
+function CostControls({ status }: { status: Loaded<Status> | null }) {
+  const st = status?.ok ? status.data : null
   return (
-    <ul className="controls">
-      {CONTROLS.map(([sprite, title, text]) => (
-        <li key={title}>
-          <Pixel name={sprite} size={32} />
-          <div>
-            <b>{title}</b>
-            <span className="small">{text}</span>
-          </div>
+    <>
+      <Cap n="Table 1">The cost limits, from one run (top) to the whole month (bottom). <i>Enforced by</i>: the code or AWS service that applies the limit. <i>Proof</i>: the automated test or live data that shows it works.</Cap>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Layer</th>
+              <th>Limit</th>
+              <th>Enforced by</th>
+              <th>Proof</th>
+            </tr>
+          </thead>
+          <tbody>
+            {LAYERS.map(([layer, limit, by, proof]) => (
+              <tr key={layer}>
+                <td>
+                  <b>{layer}</b>
+                </td>
+                <td>{limit}</td>
+                <td>{by}</td>
+                <td>{proof}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted">
+        The infrastructure tests synthesize the real CDK stack and assert on the CloudFormation template that gets deployed. They were checked to bite: switching the
+        kill switch to manual approval, or granting the agent <code>dynamodb:Scan</code>, makes them fail.
+      </p>
+      <div className="callouts">
+        <div className="callout">
+          <h4>
+            <span className="live-dot" aria-hidden="true" /> Live: <code>GET /api/status</code>
+          </h4>
+          <pre className="json">{st ? JSON.stringify(st, null, 2) : status && !status.ok ? 'unavailable right now' : 'loading…'}</pre>
+        </div>
+        <div className="callout">
+          <h4>What this means in practice</h4>
+          <p>
+            Worst-case reservations per run range from $0.004 (Nova Micro) to $0.52 (Kimi K3.1), so even the most expensive model can only run a handful of times a day
+            before the demo pauses until midnight UTC. Idle, the whole system costs about $1 a month.
+          </p>
+        </div>
+      </div>
+    </>
+  )
+}
+
+function GuardRails() {
+  return (
+    <div className="cards">
+      <div className="card">
+        <h4>Least-privilege tools</h4>
+        <p>
+          The MCP server lists only the tools a role may use and checks every call again (<Code path="src/mcp/rbac.ts" label="rbac.ts" />). The deployed server caps
+          every caller at <code>investigator</code>.
+        </p>
+      </div>
+      <div className="card">
+        <h4>Look, don’t touch</h4>
+        <p>Write tools (rollback, restart) exist only so the suite can test whether a tricked model tries them. The agent never executes them and the server refuses them.</p>
+      </div>
+      <div className="card">
+        <h4>Prompt injection</h4>
+        <p>
+          Tool output is wrapped as untrusted and attempts to close the wrapper are neutralised (<Code path="src/agent/prompt.ts" label="prompt.ts" />). Visitors can
+          plant their own text in the live demo.
+        </p>
+      </div>
+      <div className="card">
+        <h4>Checked answers</h4>
+        <p>The diagnosis must match a JSON schema, and every cited evidence ID is checked against what the tools actually returned.</p>
+      </div>
+    </div>
+  )
+}
+
+function Deploy() {
+  return (
+    <>
+      <ol className="deploy-steps">
+        <li>
+          <b>Fork</b> the repository.
         </li>
-      ))}
-    </ul>
+        <li>
+          <b>Run one setup command</b> once, as an administrator of your AWS account (AWS CloudShell has everything it needs). It bootstraps CDK where needed,
+          creates a deploy role that only GitHub Actions on <code>main</code> of your fork can assume, and activates the cost allocation tag.
+          <pre>{'git clone https://github.com/<you>/incidentlab && cd incidentlab\nscripts/setup-aws.sh <you>/incidentlab'}</pre>
+        </li>
+        <li>
+          <b>Set two GitHub variables.</b> No secrets.
+          <pre>{'gh variable set AWS_ROLE_ARN --body "<printed by the setup script>"\ngh variable set ALARM_EMAIL  --body "you@example.com"'}</pre>
+        </li>
+        <li>
+          <b>Run the Deploy workflow.</b> About 10 minutes later the run summary shows your site’s URL.
+        </li>
+      </ol>
+      <p className="muted">
+        Optional: a custom domain, footer links, and the Evaluate workflow to measure the models in your own account. Cost when idle: under $1 a month; model calls
+        are capped at $3 a day and $20 a month. CI proves the fresh-copy path on every pull request by synthesizing the stack without a domain, before delegation and
+        with the domain attached.
+      </p>
+
+      <h3 className="sub">Workflows</h3>
+      <Cap n="Table 1">The three automated GitHub Actions workflows and what triggers each.</Cap>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Workflow</th>
+              <th>Trigger</th>
+              <th>What it does</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <Code path=".github/workflows/ci.yml" label="ci.yml" />
+              </td>
+              <td>pull request</td>
+              <td>typecheck, tests, site build, CDK synth in three variants, no AWS credentials</td>
+            </tr>
+            <tr>
+              <td>
+                <Code path=".github/workflows/deploy.yml" label="deploy.yml" />
+              </td>
+              <td>push to main, manual</td>
+              <td>OIDC login, model check, embeddings, full verify, deploy</td>
+            </tr>
+            <tr>
+              <td>
+                <Code path=".github/workflows/eval.yml" label="eval.yml" />
+              </td>
+              <td>manual</td>
+              <td>runs the eval against Bedrock, commits the raw results and the regenerated README table, redeploys</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </>
+  )
+}
+
+function Models({ catalog }: { catalog: Catalog }) {
+  return (
+    <>
+      <Cap n="Table 2">Every model the agent can use. <i>Routing</i>: whether AWS keeps requests in EU regions or may route them globally. Prices are AWS list prices per million tokens.</Cap>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Provider</th>
+              <th>Inference profile</th>
+              <th>Routing</th>
+              <th className="num">$ / 1M in</th>
+              <th className="num">$ / 1M out</th>
+              <th>Live demo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {catalog.models.map((m) => (
+              <tr key={m.key}>
+                <td>{m.label}</td>
+                <td>{m.provider}</td>
+                <td>
+                  <code>{m.profileId}</code>
+                </td>
+                <td>{m.geo === 'eu' ? 'EU regions' : 'global'}</td>
+                <td className="num">{m.inputPerM}</td>
+                <td className="num">{m.outputPerM}</td>
+                <td>{m.liveDemo === false ? <span className="muted">awaiting access</span> : 'yes'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted">
+        Prices as of {catalog.pricesAsOf}. Anthropic models need a one-time AWS Marketplace subscription per account. Global profiles may process requests outside the
+        EU; only the fictional LabShop data is ever sent.
+      </p>
+    </>
   )
 }

@@ -22,6 +22,7 @@ import { Retriever } from '../rag/retrieval'
 import { scoreRun } from '../eval/score'
 import { DEMO_DEFAULTS, LIMITS } from '../config/limits'
 import { getModel } from '../config/models'
+import { worstCaseCostUsd } from '../lambda/guards'
 import { appError, classifyError, HTTP_STATUS, type AppError } from '../lambda/errors'
 
 const MOCK = process.env.MOCK === '1'
@@ -99,14 +100,16 @@ createServer(async (req, res) => {
     const timer = setTimeout(() => abort.abort(), LIMITS.maxRunMs)
     const def = getModel(q.model!)
     try {
-      send('meta', { local: true, model: def.label, requestId: 'local' })
+      send('meta', { local: true, model: def.label, requestId: 'local', region: 'local', profileId: def.profileId, reservedUsd: worstCaseCostUsd(def), rateLimitMs: 0, reserveMs: 0, remainingRunsThisHour: DEMO_DEFAULTS.runsPerIpPerHour })
       if (mockError === 'TOOLS_UNAVAILABLE') {
         await sleep(800)
         send('error', { ...classifyError(new Error('fetch failed'), { stage: 'tools' }), requestId: 'local' })
         return
       }
       const model = MOCK ? mockModel(ctx.scenario, mockError) : chatModelFor(q.model!).model
+      const tMcp = Date.now()
       const mcp = await connectInProcess(ctx)
+      send('mcp', { ms: Date.now() - tMcp, transport: 'in-process (local dev server)' })
       if (mockError === 'DROP') {
         setTimeout(() => res.destroy(), 2500)
       }
@@ -125,6 +128,7 @@ createServer(async (req, res) => {
         score: scoreRun(ctx.scenario, run),
         truth: { category: t.category, service: t.service, summary: t.summary, keyEvidence: t.keyEvidence.map((k) => k.label) },
       })
+      send('settled', { reservedUsd: worstCaseCostUsd(def), actualUsd: run.costUsd, ok: true })
     } catch (e) {
       console.error(e)
       send('error', { ...classifyError(e, { model: def.label }), requestId: 'local' })

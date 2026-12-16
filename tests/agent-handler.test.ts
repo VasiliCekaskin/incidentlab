@@ -103,6 +103,29 @@ describe('agent handler', () => {
     expect(actual).toBeCloseTo(result.costUsd)
   })
 
+  it('streams the server-side steps the live view shows, in order', async () => {
+    const s = new Sink()
+    await handler(ev('/api/run', runQ), s)
+    const evs = s.events()
+    const types = evs.map((e) => e.type)
+    const meta = evs[0]!.data
+    expect(meta.reservedUsd).toBeGreaterThan(0)
+    expect(typeof meta.rateLimitMs).toBe('number')
+    expect(typeof meta.reserveMs).toBe('number')
+    // meta → MCP connected → first Bedrock call → its usage → … → settled → end
+    expect(types.indexOf('mcp')).toBeGreaterThan(0)
+    expect(types.indexOf('model_call')).toBeGreaterThan(types.indexOf('mcp'))
+    expect(types.indexOf('usage')).toBeGreaterThan(types.indexOf('model_call'))
+    const usage = evs.find((e) => e.type === 'usage')!.data
+    expect(usage.callInputTokens).toBeGreaterThan(0)
+    expect(usage.ms).toBeGreaterThanOrEqual(0)
+    expect(types.filter((t) => t === 'model_call').length).toBe(types.filter((t) => t === 'usage').length)
+    const settled = evs.find((e) => e.type === 'settled')!.data
+    expect(settled.ok).toBe(true)
+    expect(settled.reservedUsd).toBe(meta.reservedUsd)
+    expect(types.slice(-2)).toEqual(['settled', 'end'])
+  })
+
   it('rejects unknown parameters and non-demo roles with a readable 400', async () => {
     for (const [q, words] of [
       [{ ...runQ, model: 'gpt-5' }, 'unknown model'],

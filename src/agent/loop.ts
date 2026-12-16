@@ -40,7 +40,8 @@ export type AgentEvent =
   | { type: 'tool_call'; turn: number; id: string; name: string; input: unknown }
   | { type: 'tool_result'; id: string; name: string; preview: string; chars: number; isError: boolean; ms: number }
   | { type: 'guard'; kind: GuardKind; detail: string }
-  | { type: 'usage'; turn: number; inputTokens: number; outputTokens: number; costUsd: number }
+  | { type: 'model_call'; turn: number; messages: number; forced: boolean }
+  | { type: 'usage'; turn: number; inputTokens: number; outputTokens: number; costUsd: number; callInputTokens: number; callOutputTokens: number; ms: number; stopReason?: string }
   | { type: 'diagnosis'; diagnosis: Diagnosis }
 
 export type StopReason = 'diagnosed' | 'forced_diagnosis' | 'no_diagnosis' | 'error' | 'aborted'
@@ -154,6 +155,8 @@ export async function runInvestigation(opts: RunOptions): Promise<RunResult> {
           ? { maxTokens: L.maxOutputTokensPerCallReasoning }
           : { maxTokens: L.maxOutputTokensPerCall, temperature: 0 },
       }
+      emit({ type: 'model_call', turn, messages: messages.length, forced: Boolean(toolChoiceForcing) || forced })
+      const callStart = Date.now()
       let res
       try {
         res = await opts.model.converse(req, opts.signal)
@@ -171,7 +174,17 @@ export async function runInvestigation(opts: RunOptions): Promise<RunResult> {
       result.inputTokens += inTok
       result.outputTokens += outTok
       result.costUsd = costUsd(opts.modelDef, result.inputTokens, result.outputTokens)
-      emit({ type: 'usage', turn, inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd })
+      emit({
+        type: 'usage',
+        turn,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        costUsd: result.costUsd,
+        callInputTokens: inTok,
+        callOutputTokens: outTok,
+        ms: Date.now() - callStart,
+        stopReason: res.stopReason,
+      })
 
       const content: ContentBlock[] = res.output?.message?.content ?? []
       // Reasoning blocks are not sent back: some models reject them in later turns.

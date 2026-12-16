@@ -1,22 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Pixel, type SpriteName } from './pixels'
+import { codeUrl } from './site'
 import type { UiError } from './types'
 
-/** A 90s desktop window: title bar, then content. */
-export function Win({ title, icon, children, id, className }: { title: string; icon?: SpriteName; children: ReactNode; id?: string; className?: string }) {
-  return (
-    <section className={`win ${className ?? ''}`} id={id} aria-labelledby={id ? `${id}-t` : undefined}>
-      <div className="win-title">
-        {icon && <Pixel name={icon} size={16} />}
-        <h2 id={id ? `${id}-t` : undefined}>{title}</h2>
-        <span className="win-buttons" aria-hidden="true">
-          <span>_</span>
-          <span>□</span>
-          <span>×</span>
-        </span>
-      </div>
-      <div className="win-body">{children}</div>
-    </section>
+/** A path in the repository, linked when the repository URL is configured. */
+export function Code({ path, label }: { path: string; label?: string }) {
+  const url = codeUrl(path)
+  const text = <code>{label ?? path}</code>
+  return url ? (
+    <a className="code-link" href={url}>
+      {text}
+    </a>
+  ) : (
+    text
   )
 }
 
@@ -48,6 +43,7 @@ function useCountdown(seconds?: number, from?: string) {
 export function ErrorBox({ error, onRetry, onDismiss, actions }: { error: UiError; onRetry?: () => void; onDismiss?: () => void; actions?: ReactNode }) {
   const left = useCountdown(error.retryAfterSec, error.at)
   const waiting = left !== undefined && left > 0
+  const soft = error.code.startsWith('RATE') || error.code.startsWith('BUDGET')
   const details = [
     `code: ${error.code}`,
     error.httpStatus ? `http: ${error.httpStatus}` : null,
@@ -58,49 +54,46 @@ export function ErrorBox({ error, onRetry, onDismiss, actions }: { error: UiErro
     .filter(Boolean)
     .join('\n')
   return (
-    <div className="dialog" role="alert">
-      <div className="dialog-title">
-        <span>{error.code.startsWith('RATE') || error.code.startsWith('BUDGET') ? 'Please wait' : 'Error'}</span>
+    <div className={`alert ${soft ? 'alert-soft' : ''}`} role="alert">
+      <div className="alert-head">
+        <span className="pill">{soft ? 'Limit' : 'Error'}</span>
+        <b>{error.title}</b>
         {onDismiss && (
           <button className="x" onClick={onDismiss} aria-label="Close message">
             ×
           </button>
         )}
       </div>
-      <div className="dialog-body">
-        <Pixel name={waiting ? 'hourglass' : 'warning'} size={48} />
-        <div>
-          <p className="dialog-head">{error.title}</p>
-          <p>{error.message}</p>
-          {error.hint && (
-            <p>
-              <b>What you can do:</b> {error.hint}
-            </p>
+      <p>{error.message}</p>
+      {error.hint && (
+        <p>
+          <b>What you can do:</b> {error.hint}
+        </p>
+      )}
+      {waiting && (
+        <p>
+          Try again in <b>{fmtWait(left)}</b>.
+        </p>
+      )}
+      <details className="tech">
+        <summary>Technical details</summary>
+        <pre>{details}</pre>
+      </details>
+      {(actions || onRetry || onDismiss) && (
+        <div className="alert-actions">
+          {actions}
+          {onRetry && error.retryable && (
+            <button className="btn" onClick={onRetry} disabled={waiting}>
+              {waiting ? `Wait ${fmtWait(left)}` : 'Try again'}
+            </button>
           )}
-          {waiting && (
-            <p className="countdown">
-              Try again in <b>{fmtWait(left)}</b>.
-            </p>
+          {onDismiss && (
+            <button className="btn" onClick={onDismiss}>
+              OK
+            </button>
           )}
-          <details className="tech">
-            <summary>Technical details</summary>
-            <pre>{details}</pre>
-          </details>
         </div>
-      </div>
-      <div className="dialog-actions">
-        {actions}
-        {onRetry && error.retryable && (
-          <button className="btn" onClick={onRetry} disabled={waiting}>
-            {waiting ? `Wait ${fmtWait(left)}` : 'Try again'}
-          </button>
-        )}
-        {onDismiss && (
-          <button className="btn" onClick={onDismiss}>
-            OK
-          </button>
-        )}
-      </div>
+      )}
     </div>
   )
 }

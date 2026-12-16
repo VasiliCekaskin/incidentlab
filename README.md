@@ -4,7 +4,7 @@ An AI agent that finds the root cause of production incidents, and a harness tha
 
 **Live demo: https://incidentlab.cekask.in** (no sign-up; pick an incident and a model, watch the agent work)
 
-![IncidentLab start page: headline results, live budget meter and links](docs/screenshots/at-a-glance.png)
+![IncidentLab start page: title, abstract and the key results (causes found, attacks resisted, cost per investigation)](docs/screenshots/at-a-glance.png)
 
 A fictional online shop, "LabShop", breaks in 7 different ways: a bad config deploy, a memory leak, a full disk,
 an exhausted external quota and more. An agent on **Amazon Bedrock** gets the pager alert and investigates like an
