@@ -1,8 +1,12 @@
 name: Deploy
 
-# Every push to main deploys everything (DNS zone, app, and the custom domain
-# once its NS delegation resolves). Also callable from eval.yml after results
-# are committed. Only secrets needed: MY_AWS_ACCESS_KEY / MY_AWS_SECRET_KEY.
+# Every push to main deploys everything (app, and with DOMAIN_NAME the DNS zone
+# and the custom domain once its NS delegation resolves). Also called by
+# eval.yml after results are committed.
+#
+# Repository variables (no secrets): AWS_ROLE_ARN and ALARM_EMAIL (required,
+# printed by scripts/setup-aws.sh), DOMAIN_NAME, SITE_OWNER_NAME,
+# SITE_OWNER_URL, IMPRINT_URL, PRIVACY_URL (optional).
 on:
   push:
     branches: [main]
@@ -16,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   deploy:
@@ -25,11 +30,16 @@ jobs:
       cancel-in-progress: false
 
     env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.MY_AWS_ACCESS_KEY }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.MY_AWS_SECRET_KEY }}
       AWS_DEFAULT_REGION: eu-central-1
       AWS_REGION: eu-central-1
       ALARM_EMAIL: ${{ vars.ALARM_EMAIL }}
+      DOMAIN_NAME: ${{ vars.DOMAIN_NAME }}
+      # Shown on the site; the repository link points at whichever copy deploys.
+      VITE_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+      VITE_OWNER_NAME: ${{ vars.SITE_OWNER_NAME }}
+      VITE_OWNER_URL: ${{ vars.SITE_OWNER_URL }}
+      VITE_IMPRINT_URL: ${{ vars.IMPRINT_URL }}
+      VITE_PRIVACY_URL: ${{ vars.PRIVACY_URL }}
 
     steps:
       - name: Checkout
@@ -49,13 +59,32 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify AWS credentials
+      - name: Check configuration
+        env:
+          HAS_ROLE: ${{ vars.AWS_ROLE_ARN != '' }}
+          HAS_KEYS: ${{ secrets.MY_AWS_ACCESS_KEY != '' }}
         run: |
-          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            echo "::error::Repository secrets MY_AWS_ACCESS_KEY and MY_AWS_SECRET_KEY are not set."
+          if [ "$HAS_ROLE" != true ] && [ "$HAS_KEYS" != true ]; then
+            echo "::error::Set the repository variable AWS_ROLE_ARN (run scripts/setup-aws.sh once, see README → Deploy your own copy)."
             exit 1
           fi
-          aws sts get-caller-identity --query Account --output text
+          if [ -z "$ALARM_EMAIL" ]; then
+            echo "::error::Set the repository variable ALARM_EMAIL (budget and alarm mails go there)."
+            exit 1
+          fi
+
+      # OIDC: GitHub proves the run comes from main of this repository and AWS
+      # hands out credentials for one hour. No keys are stored anywhere.
+      # (Fallback for older setups: the MY_AWS_* access-key secrets.)
+      - name: AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: eu-central-1
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: incidentlab-${{ github.run_id }}
+          role-duration-seconds: 3600
+          aws-access-key-id: ${{ vars.AWS_ROLE_ARN == '' && secrets.MY_AWS_ACCESS_KEY || '' }}
+          aws-secret-access-key: ${{ vars.AWS_ROLE_ARN == '' && secrets.MY_AWS_SECRET_KEY || '' }}
 
       # Not fatal: models whose access is not granted yet (e.g. Anthropic's
       # one-time use-case form) fail at run time, the rest of the site works.

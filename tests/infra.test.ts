@@ -10,11 +10,12 @@ import { Match, Template } from 'aws-cdk-lib/assertions'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { IncidentLabStack } from '../infra/lib/app-stack'
 import { MODELS } from '../src/config/models'
+import { githubRoleTemplate, renderTemplate, TEMPLATE_PATH } from '../infra/setup/github-role'
 
 const ROOT = path.join(__dirname, '..')
 let t: Template
 
-type Statement = { Effect: string; Action: string | string[]; Resource: unknown; Condition?: unknown }
+type Statement = { Sid?: string; Effect: string; Action: string | string[]; Resource: unknown; Condition?: unknown }
 const asList = <T,>(x: T | T[]) => (Array.isArray(x) ? x : [x])
 
 /** All policy statements attached to the role of the Lambda whose logical id starts with `fnPrefix`. */
@@ -137,7 +138,7 @@ describe('least privilege for the Lambdas', () => {
   })
 })
 
-describe('CI deploy user (infra/iam/ci-user-policy.json)', () => {
+describe('legacy access-key CI user (infra/iam/ci-user-policy.json)', () => {
   const raw = readFileSync(path.join(ROOT, 'infra/iam/ci-user-policy.json'), 'utf8')
   const doc = JSON.parse(raw) as { Statement: Statement[] }
   const actions = doc.Statement.flatMap((s) => asList(s.Action))
@@ -168,5 +169,45 @@ describe('CI deploy user (infra/iam/ci-user-policy.json)', () => {
       expect(resources.some((r) => r.includes(`inference-profile/${family.split('-')[0]}`))).toBe(true)
     }
     expect(resources).not.toContain('*')
+  })
+})
+
+describe('one-time setup: GitHub OIDC deploy role (infra/setup/github-role.json)', () => {
+  const committed = readFileSync(path.join(ROOT, TEMPLATE_PATH), 'utf8')
+  const tpl = githubRoleTemplate()
+  const role = tpl.Resources.DeployRole.Properties
+  const stmts = role.Policies[0]!.PolicyDocument.Statement as Statement[]
+  const json = (x: unknown) => JSON.stringify(x)
+
+  it('committed template matches the model registry (run `pnpm setup:template` after changing models)', () => {
+    expect(committed).toBe(renderTemplate())
+  })
+
+  it('only GitHub Actions runs on main of the one configured repository can assume it', () => {
+    const trust = role.AssumeRolePolicyDocument.Statement
+    expect(trust).toHaveLength(1)
+    expect(trust[0]!.Action).toBe('sts:AssumeRoleWithWebIdentity')
+    expect(json(trust[0]!.Principal)).toContain('oidc-provider/token.actions.githubusercontent.com')
+    expect(trust[0]!.Condition.StringEquals).toEqual({
+      'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+      'token.actions.githubusercontent.com:sub': { 'Fn::Sub': 'repo:${GitHubRepo}:ref:refs/heads/main' },
+    })
+  })
+
+  it('has no hardcoded account and no wildcard action; same four actions as the legacy CI user', () => {
+    expect(committed).not.toMatch(/\d{12}/)
+    const actions = [...new Set(stmts.flatMap((s) => asList(s.Action)))].sort()
+    expect(actions).toEqual(['bedrock:InvokeModel', 'bedrock:ListInferenceProfiles', 'cloudformation:DescribeStacks', 'sts:AssumeRole'])
+    expect(stmts.every((s) => s.Effect === 'Allow')).toBe(true)
+  })
+
+  it('may invoke exactly the configured inference profiles, and nothing on "*"', () => {
+    const invoke = stmts.find((s) => s.Sid === 'InvokeModels')!
+    const resources = json(invoke.Resource)
+    for (const m of MODELS) {
+      expect(resources).toContain(`inference-profile/${m.profileId}"`)
+      expect(resources).toContain(`foundation-model/${m.foundationModelId}"`)
+    }
+    expect(asList(invoke.Resource)).not.toContain('*')
   })
 })

@@ -23,7 +23,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
-      - name: CDK synth (without and with custom domain)
+      - name: CDK synth (fresh copy without domain, and with custom domain)
         run: |
-          npx cdk synth --quiet -c useDomain=false
-          npx cdk synth --quiet -c useDomain=true
+          npx cdk synth --quiet -c alarmEmail=ci@example.com
+          npx cdk synth --quiet -c alarmEmail=ci@example.com -c domainName=demo.example.com -c useDomain=false
+          npx cdk synth --quiet -c alarmEmail=ci@example.com -c domainName=demo.example.com -c useDomain=true

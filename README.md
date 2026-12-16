@@ -23,6 +23,43 @@ defined in **AWS CDK** and deployed by GitHub Actions.
 | LLM evaluation: deterministic scenarios, rule-based grading, groundedness check, prompt-injection suite | [`src/eval/`](src/eval/), [results](#results) |
 | AWS infrastructure as code with least-privilege IAM and layered cost controls, each one covered by a test | [`infra/`](infra/), [AWS setup](#aws-setup), [tests/infra.test.ts](tests/infra.test.ts) |
 | CI/CD: PR checks, deploy on merge, an eval workflow that commits its results and redeploys | [`.github/workflows/`](.github/workflows/) |
+| Reproducible platform: any AWS account gets the whole system from a fork, one setup command and one workflow run, with keyless OIDC deploys | [Deploy your own copy](#deploy-your-own-copy) |
+
+## Deploy your own copy
+
+The whole system, from DNS to the budget kill switch, is code. Nothing in the repository names my account, my
+domain or me: those come from GitHub variables. To run your own copy:
+
+1. **Fork** this repository.
+2. **One setup command**, once, as an administrator of your AWS account. [AWS CloudShell](https://console.aws.amazon.com/cloudshell)
+   has everything it needs:
+   ```bash
+   git clone https://github.com/<you>/incidentlab && cd incidentlab
+   scripts/setup-aws.sh <you>/incidentlab
+   ```
+   It bootstraps CDK where needed, creates a deploy role that only GitHub Actions on `main` of *your* fork can
+   assume (OpenID Connect, so no access keys exist anywhere), activates the cost allocation tag, and prints the
+   next two commands.
+3. **Two GitHub variables** (Settings → Secrets and variables → Actions → Variables). No secrets:
+   ```bash
+   gh variable set AWS_ROLE_ARN --body "<printed by the setup script>"
+   gh variable set ALARM_EMAIL  --body "you@example.com"
+   ```
+4. **Run the Deploy workflow** (Actions → Deploy → Run workflow). About 10 minutes later the run summary shows
+   your site's URL. Confirm the alarm e-mail AWS sends you.
+
+Optional: `DOMAIN_NAME` for a custom domain (the run summary then lists the NS records to add at your registrar
+and attaches the domain on the next run once they resolve), `SITE_OWNER_NAME`, `SITE_OWNER_URL`, `IMPRINT_URL`
+and `PRIVACY_URL` for the footer, and **Evaluate** to measure the models in your account. Anthropic models need
+one message in the Bedrock playground first (see [Models](#models)); all other models work right away.
+
+**What it costs you:** under $1 a month when idle; model calls are capped at $3 a day and $20 a month (see
+[Cost controls](#cost-controls), all adjustable in `cdk.json`). To remove it, delete the `IncidentLab*`
+stacks in CloudFormation (the Route 53 zone is kept on purpose; delete it by hand if you used a domain).
+
+CI proves the fresh-copy path on every pull request: it synthesizes the stack without a domain, with a domain
+before delegation, and with the domain attached, and [`tests/infra.test.ts`](tests/infra.test.ts) checks that the
+setup template contains no account ID and matches the model registry.
 
 ## Results
 
@@ -83,24 +120,24 @@ error from a log line to a runbook section and a deploy diff.
 
 ## AWS setup
 
-IncidentLab lives in my existing AWS account next to another product, in its own stacks. Every resource carries
+The live demo runs in my existing AWS account next to another product, in its own stacks. Every resource carries
 the tag `project=incidentlab`, so its costs are separable and the budget below only sees this project.
 
 | Stack | Region | Contents |
 |---|---|---|
-| `IncidentLabDns` | us-east-1 | Route 53 hosted zone for `incidentlab.cekask.in` |
-| `IncidentLabCert` | us-east-1 | ACM certificate for CloudFront |
+| `IncidentLabGitHub` | eu-central-1 | created once by `scripts/setup-aws.sh` from [`infra/setup/github-role.json`](infra/setup/github-role.json): GitHub OIDC provider and the deploy role |
+| `IncidentLabDns` | us-east-1 | Route 53 hosted zone for the custom domain (only with `DOMAIN_NAME`) |
+| `IncidentLabCert` | us-east-1 | ACM certificate for CloudFront (only once the domain is delegated) |
 | `IncidentLab` | eu-central-1 | CloudFront, S3, agent and MCP Lambdas, DynamoDB, Secrets Manager, one tagged Bedrock inference profile per model, alarms, dashboard, AWS Budget with kill switch |
 
 ### Identities: who may do what
 
-No identity has more rights than its job needs. Nothing runs with administrator rights, and no long-lived key
-can change IAM.
+Each identity gets only what its job needs, and GitHub holds no AWS keys.
 
 | Identity | Used by | May | May not |
 |---|---|---|---|
-| IAM user `incidentlab` ([policy](infra/iam/ci-user-policy.json)) | GitHub Actions (deploy, eval) | assume the two CDK bootstrap roles for deploying and uploading assets; read this project's stack outputs; list inference profiles; invoke the project's model families | anything else: no IAM, no S3, no Lambda, no other stacks, no other models, no `*` actions |
-| CDK deploy roles | CloudFormation, via the user above | create and update the stacks | be assumed by anyone but the CI user |
+| Role `incidentlab-github-deploy` ([template](infra/setup/github-role.json)) | GitHub Actions deploy and eval runs, via OIDC; only on `main` of one repository; credentials expire after the run | assume the two CDK bootstrap roles for deploying and uploading assets; read this project's stack outputs; list inference profiles; invoke exactly the configured models | anything else: no IAM, no S3, no Lambda, no other stacks, no other models, no `*` actions |
+| CDK deploy roles | CloudFormation, via the role above | create and update the stacks | be assumed by anyone but the deploy role |
 | Agent Lambda role | the agent | invoke the configured models; `GetItem` and `UpdateItem` on its one table; read the hash salt; call the MCP Lambda URL | scan or delete data; call any other model; use any other AWS service |
 | MCP Lambda role | the MCP server | create Titan embeddings | call any chat model |
 | Budgets action role | AWS Budgets | attach or detach exactly one deny policy, on exactly the agent role | anything else |
@@ -109,11 +146,22 @@ Both Lambda URLs only accept SigV4-signed requests. The public reaches the agent
 origin access control, and the MCP server only through the agent. Deploy and eval workflows run only on a push to
 `main` or a manual start; pull requests run checks without any AWS credentials.
 
-**Proof that the CI user really is restricted:** when I added two new models, the next deploy's model check failed
-with `User: arn:aws:iam::…:user/incidentlab is not authorized to perform: bedrock:InvokeModel on resource:
-…inference-profile/global.amazon.ergo-1.0`, until I extended the policy for exactly those two model families. The
-policy is also checked in CI: [`tests/infra.test.ts`](tests/infra.test.ts) fails if it gains any action other than
-the four it has today, if any `*` action appears, or if it grows past the 2,048-character limit for inline policies.
+**Proof that the deploy identity really is restricted:** when I added two new models, the next deploy's model
+check failed with `… is not authorized to perform: bedrock:InvokeModel on resource: …inference-profile/global.amazon.ergo-1.0`
+until I extended the policy for exactly those models. Since then the policy is generated from the model registry,
+and [`tests/infra.test.ts`](tests/infra.test.ts) fails if the committed template is stale, if the trust policy
+accepts anything but `main` of the configured repository, if any action other than the four above appears, or if
+an account ID is hardcoded.
+
+**Where the boundary really is:** whoever can deploy through CDK can, in the end, create any resource, because
+CDK's default bootstrap gives CloudFormation an administrator execution role. That is true for every CDK project
+with default bootstrapping. Here the protection is therefore *who* can deploy: only a workflow run on `main` of
+one repository, with credentials that expire after the run. Branch protection on `main` completes it. Scoping the
+execution role (`cdk bootstrap --cloudformation-execution-policies`) is the next step for a dedicated account.
+
+The older setup with a long-lived IAM user still works as a fallback (secrets `MY_AWS_ACCESS_KEY` /
+`MY_AWS_SECRET_KEY`, policy [`infra/iam/ci-user-policy.json`](infra/iam/ci-user-policy.json)); the workflows use
+OIDC as soon as `AWS_ROLE_ARN` is set.
 
 ## Cost controls
 
@@ -160,7 +208,9 @@ on-demand, alarms and the dashboard are within free tiers or cost cents).
 
 All models run through Bedrock's Converse API with the same prompts and tools; the registry is
 [`src/config/models.ts`](src/config/models.ts). Most use EU cross-region profiles, so requests stay in EU regions.
-Amazon Ergo 1.0 and Kimi K3.1 are offered only through global profiles; for them the demo says that requests may
+Anthropic models additionally need a one-time AWS Marketplace subscription per account: send one message to
+each Claude model in the Bedrock playground as an administrator. Amazon Ergo 1.0 and Kimi K3.1 are offered only
+through global profiles; for them the demo says that requests may
 be processed outside the EU (only the fictional LabShop data is ever sent). Prices are list prices per million
 tokens and are only used to estimate cost; the AWS bill is the source of truth.
 
@@ -187,35 +237,19 @@ claude mcp add incidentlab -- npx tsx "$PWD/src/mcp/stdio.ts" --scenario worker-
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | pull request | typecheck, tests, site build, CDK synth (no AWS credentials) |
-| `deploy.yml` | push to `main`, manual | model check, embeddings, `pnpm verify`, then `scripts/deploy.sh` |
+| `ci.yml` | pull request | typecheck, tests, site build, CDK synth for a fresh copy and with a domain (no AWS credentials) |
+| `deploy.yml` | push to `main`, manual | OIDC login, model check, embeddings, `pnpm verify`, then `scripts/deploy.sh` |
 | `eval.yml` | manual (models, strategies, repeats, `max_cost`) | runs the eval against Bedrock, uploads the raw results, commits them with the regenerated README table, redeploys |
 
-`scripts/deploy.sh` bootstraps CDK only where it is missing, deploys the Route 53 zone, then the app. The custom
-domain is attached once the NS delegation resolves; until then the site runs on its CloudFront URL.
-
-<details>
-<summary>First-time setup</summary>
-
-1. Create the IAM user `incidentlab` with [`infra/iam/ci-user-policy.json`](infra/iam/ci-user-policy.json) as its
-   only (inline) policy. IAM allows 2,048 characters there without whitespace and the file uses about 2,000; for
-   more models, make it a customer managed policy (limit 6,144). Store its access key as the repository secrets
-   `MY_AWS_ACCESS_KEY` and `MY_AWS_SECRET_KEY`. Optional variable `ALARM_EMAIL` overrides `alarmEmail` in `cdk.json`.
-2. Bedrock: Anthropic models need the one-time use-case form and a Marketplace subscription, which is created by the
-   first call from a user who may subscribe (for example one message in the Bedrock playground as admin). It then
-   covers the whole account. `pnpm models:check` shows which models answer; it does not block the deploy.
-3. Push to `main` or run **Deploy**. The run summary shows the CloudFront URL and the 4 name servers.
-4. At the domain registrar, add the 4 NS records for host `incidentlab`. Run **Deploy** again once
-   `dig NS incidentlab.cekask.in +short` shows them; that run adds the certificate and alias records.
-5. Confirm the SNS subscription e-mail for alarms.
-6. Billing console → Cost allocation tags → activate **`project`**. Until it is active, the monthly AWS Budget (and
-   its kill switch) cannot see this project's spend. The daily app budget works regardless.
-7. Run **Evaluate** to publish real numbers.
+`scripts/deploy.sh` checks the bootstrap, deploys the Route 53 zone if there is a domain, then the app. The custom
+domain is attached once the NS delegation resolves; until then the site runs on its CloudFront URL. A domain that
+is live is never detached by accident: without `DOMAIN_NAME` the script stops instead.
 
 Settings live in `cdk.json` → `context`: `dailyBudgetUsd`, `monthlyBudgetUsd`, `runsPerIpPerHour`,
-`agentConcurrency` (set it to 0 if the account's concurrency limit is low), `alarmEmail`, `appInferenceProfiles`.
-
-</details>
+`agentConcurrency` (set it to 0 if the account's concurrency limit is low), `appInferenceProfiles`. Account-specific
+values (`ALARM_EMAIL`, `DOMAIN_NAME`) are GitHub variables, so a fork changes no code. After changing models in
+`src/config/models.ts`, run `pnpm setup:template` and rerun `scripts/setup-aws.sh` so the deploy role may call
+them.
 
 ## Honest limits
 

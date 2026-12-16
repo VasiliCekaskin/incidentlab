@@ -8,8 +8,8 @@
     ]
   },
   "context": {
-    "domainName": "incidentlab.cekask.in",
-    "alarmEmail": "vasili@cekask.in",
+    "domainName": "",
+    "alarmEmail": "",
     "monthlyBudgetUsd": 20,
     "dailyBudgetUsd": 3,
     "runsPerIpPerHour": 6,

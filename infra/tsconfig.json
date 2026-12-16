@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": { "noUncheckedIndexedAccess": false },
-  "include": ["bin", "lib"]
+  "include": ["bin", "lib", "setup"]
 }

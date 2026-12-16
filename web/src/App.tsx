@@ -5,7 +5,14 @@ import { RunPanel } from './RunPanel'
 import { ErrorBox, Win } from './ui'
 import type { Catalog, EvalData, Status } from './types'
 
-const REPO = 'https://github.com/VasiliCekaskin/incidentlab'
+/** Whoever deploys a copy sets these as GitHub variables; nothing personal is hardcoded. */
+const SITE = {
+  repo: import.meta.env.VITE_REPO_URL ?? '',
+  ownerName: import.meta.env.VITE_OWNER_NAME ?? '',
+  ownerUrl: import.meta.env.VITE_OWNER_URL ?? '',
+  imprint: import.meta.env.VITE_IMPRINT_URL ?? '',
+  privacy: import.meta.env.VITE_PRIVACY_URL ?? '',
+}
 
 const pct = (x: number) => `${Math.round(x * 100)}%`
 const usd = (x: number) => `$${x < 0.01 ? x.toFixed(4) : x.toFixed(3)}`
@@ -53,7 +60,11 @@ export function App() {
           <a className="btn" href="#results">Results</a>
           <a className="btn" href="#under-the-hood">Under the hood</a>
           <a className="btn" href="#safety">Safety</a>
-          <a className="btn" href={REPO}>Source code</a>
+          {SITE.repo && (
+            <a className="btn" href={SITE.repo}>
+              Source code
+            </a>
+          )}
         </nav>
       </header>
 
@@ -116,11 +127,26 @@ export function App() {
           <span className="badge b4">Any screen</span>
         </div>
         <p>
-          Made by <a href="https://cekask.in">Vasili Cekaskin</a> · <a href={REPO}>Source code on GitHub</a>. LabShop, its services, people and data are fictional. Results come from automated runs and
-          are only as good as the scenarios.
+          {SITE.ownerName && <>Made by {SITE.ownerUrl ? <a href={SITE.ownerUrl}>{SITE.ownerName}</a> : SITE.ownerName}. </>}
+          {SITE.repo && (
+            <>
+              <a href={SITE.repo}>Source code on GitHub</a>: deploy your own copy with one setup command. {' '}
+            </>
+          )}
+          LabShop, its services, people and data are fictional. Results come from automated runs and are only as good as the scenarios.
         </p>
         <p>
-          <a href="https://cekask.in/en/impressum">Imprint</a> · <a href="https://cekask.in/en/datenschutz">Privacy</a> · No cookies, no tracking.
+          {SITE.imprint && (
+            <>
+              <a href={SITE.imprint}>Imprint</a> ·{' '}
+            </>
+          )}
+          {SITE.privacy && (
+            <>
+              <a href={SITE.privacy}>Privacy</a> ·{' '}
+            </>
+          )}
+          No cookies, no tracking.
         </p>
       </footer>
     </>
@@ -138,6 +164,7 @@ const SKILLS = [
   'Least-privilege IAM',
   'Cost guard rails',
   'GitHub Actions CI/CD',
+  'OIDC, no stored keys',
 ]
 
 function Glance({ evalData, catalog, status }: { evalData: Loaded<EvalData> | null; catalog: Catalog | null; status: Loaded<Status> | null }) {
@@ -156,7 +183,8 @@ function Glance({ evalData, catalog, status }: { evalData: Loaded<EvalData> | nu
     <>
       <p className="intro">
         An AI agent that investigates outages in a made-up online shop, and a test bench that grades every answer against the known cause. Built end to end
-        by one engineer: the agent, its tool server, the search, the evaluation, and the AWS setup that keeps a public AI demo safe and cheap.
+        by one engineer: the agent, its tool server, the search, the evaluation, and the AWS setup that keeps a public AI demo safe and cheap. Anyone can
+        run their own copy: fork the repository, run one setup command in their AWS account, start the deploy workflow.
       </p>
       {ev && best ? (
         <ul className="stats">
@@ -196,12 +224,19 @@ function Glance({ evalData, catalog, status }: { evalData: Loaded<EvalData> | nu
         <a className="btn big primary" href="#demo">
           ▶ Try the live demo
         </a>
-        <a className="btn big" href={REPO}>
-          Read the code
-        </a>
-        <a className="btn big" href={`${REPO}#aws-setup`}>
-          AWS setup and cost proof
-        </a>
+        {SITE.repo && (
+          <>
+            <a className="btn big" href={SITE.repo}>
+              Read the code
+            </a>
+            <a className="btn big" href={`${SITE.repo}#deploy-your-own-copy`}>
+              Deploy your own copy
+            </a>
+            <a className="btn big" href={`${SITE.repo}#cost-controls`}>
+              Cost and security proof
+            </a>
+          </>
+        )}
       </p>
     </>
   )
