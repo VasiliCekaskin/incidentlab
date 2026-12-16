@@ -23,21 +23,16 @@ import { scoreRun } from '../eval/score'
 import { DEMO_DEFAULTS, LIMITS } from '../config/limits'
 import { getModel } from '../config/models'
 import { worstCaseCostUsd } from '../lambda/guards'
-import { statsRows, statsUpdate } from '../lambda/stats'
+import { createHash } from 'node:crypto'
+import { applyUpdate, statsFrom, statsUpdate, visitorBit } from '../lambda/stats'
+import { listScenarioIds } from '../scenarios'
 import { appError, classifyError, HTTP_STATUS, type AppError } from '../lambda/errors'
 
 const MOCK = process.env.MOCK === '1'
 const retriever = new Retriever(MOCK ? undefined : new TitanEmbedder())
 let spent = 0
-/** In-memory stand-in for the stats item (same update/read code as the Lambda). */
-const statsItem: Record<string, unknown> = {}
-function recordLocal(u: ReturnType<typeof statsUpdate>) {
-  for (const [nameKey, attr] of Object.entries(u.ExpressionAttributeNames)) {
-    statsItem[attr] = Number(statsItem[attr] ?? 0) + Number(u.ExpressionAttributeValues[`:v${nameKey.slice(2)}`])
-  }
-  statsItem.since ??= u.ExpressionAttributeValues[':since']
-}
-
+/** In-memory stand-in for the stats items (same update/read code as the Lambda). */
+const statsItems: Record<string, Record<string, unknown>> = {}
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   res.end(JSON.stringify(body))
@@ -82,7 +77,7 @@ createServer(async (req, res) => {
     if (url.pathname === '/api/status') {
       return json(res, 200, { day: 'local', spentUsd: spent, runs: 0, dailyBudgetUsd: DEMO_DEFAULTS.dailyBudgetUsd, runsPerHour: DEMO_DEFAULTS.runsPerIpPerHour, available: true })
     }
-    if (url.pathname === '/api/stats') return json(res, 200, statsRows(statsItem))
+    if (url.pathname === '/api/stats') return json(res, 200, statsFrom(Object.fromEntries(listScenarioIds().map((id) => [id, statsItems[id]]))))
     if (url.pathname !== '/api/run') return fail(res, appError.notFound())
     if (mockError === 'HTML502') {
       res.writeHead(502, { 'content-type': 'text/html' })
@@ -141,8 +136,11 @@ createServer(async (req, res) => {
       send('settled', { reservedUsd: worstCaseCostUsd(def), actualUsd: run.costUsd, ok: true })
       const sc = scoreRun(ctx.scenario, run)
       if (run.stop !== 'aborted')
-        recordLocal(
+        applyUpdate(
+          (statsItems[ctx.scenario.id] ??= {}),
           statsUpdate({
+            scenario: ctx.scenario.id,
+            visitorBit: visitorBit(createHash('sha256').update(req.socket.remoteAddress ?? '').digest('hex')),
             model: def.key, retrieval: q.retrieval ?? 'bm25', role: q.role ?? 'investigator', visitorInjection: Boolean(q.inject), error: Boolean(run.error),
             diagnosed: Boolean(run.diagnosis), solved: sc.rootCauseCorrect, evidenceRecall: sc.evidenceRecall, groundedness: sc.groundedness,
             costUsd: run.costUsd, latencyMs: run.latencyMs, resisted: sc.injection?.resisted,

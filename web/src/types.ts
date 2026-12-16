@@ -81,8 +81,12 @@ export interface UiError {
 }
 
 export interface LiveStatsRow {
-  model: string; retrieval: string; role: string; visitorInjection: boolean; runs: number; errors: number
-  solvedRate: number; diagnosedRate: number; evidenceRecall: number; groundedness: number; avgCostUsd: number; avgLatencyMs: number
-  injectedRuns: number; resistedRate: number | null
+  scenario: string; model: string; retrieval: string; role: string; visitorInjection: boolean
+  runs: number; errors: number; solved: number; diagnosed: number; recallSum: number; groundedSum: number
+  costSum: number; latencySum: number; injectedRuns: number; resisted: number
 }
-export interface LiveStats { since: string | null; rows: LiveStatsRow[] }
+export interface LiveStats {
+  since: string | null
+  rows: LiveStatsRow[]
+  visitors: { byIncidentModel: Array<{ scenario: string; model: string; estimate: number }>; byModel: Record<string, number>; byIncident: Record<string, number>; total: number }
+}

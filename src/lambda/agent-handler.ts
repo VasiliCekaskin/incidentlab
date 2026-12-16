@@ -18,7 +18,7 @@
 import type { APIGatewayProxyEventV2 } from 'aws-lambda'
 import type { Writable } from 'node:stream'
 import { runInvestigation, type AgentEvent } from '../agent/loop'
-import { readStats, recordRun } from './stats'
+import { readStats, recordRun, visitorBit } from './stats'
 import { chatModelFor } from '../agent/factory'
 import { buildScenarioForSession, isRetrieval, sanitizeVisitorText } from '../agent/session'
 import { connectRemote } from '../mcp/connect'
@@ -110,7 +110,7 @@ async function route(event: APIGatewayProxyEventV2, stream: ResponseStream, requ
     const b = await budgetStatus()
     return respondJson(stream, 200, { ...b, dailyBudgetUsd: DAILY_BUDGET, runsPerHour: PER_HOUR, available: b.spentUsd < DAILY_BUDGET * 0.98 })
   }
-  if (path === '/api/stats') return respondJson(stream, 200, await readStats())
+  if (path === '/api/stats') return respondJson(stream, 200, await readStats(listScenarioIds()))
   if (path !== '/api/run') return respondError(stream, appError.notFound(), requestId)
 
   // ── Validate ──
@@ -126,7 +126,8 @@ async function route(event: APIGatewayProxyEventV2, stream: ResponseStream, requ
   // ── Rate limit ──
   const ip = viewerIp(event.headers['cloudfront-viewer-address'], event.requestContext.http.sourceIp)
   const tRate = Date.now()
-  const remaining = await takeRateToken(await visitorKey(ip), PER_HOUR)
+  const visitor = await visitorKey(ip)
+  const remaining = await takeRateToken(visitor, PER_HOUR)
   const rateMs = Date.now() - tRate
   if (remaining < 0) {
     emf(modelDef.key, { RateLimited: 1 }, {})
@@ -143,7 +144,7 @@ async function route(event: APIGatewayProxyEventV2, stream: ResponseStream, requ
     return respondError(stream, appError.budgetExhausted(), requestId)
   }
   const reservedOn = new Date().toISOString().slice(0, 10)
-  await runStream({ stream, requestId, scenarioId, modelDef, retrieval, role, inject, remaining, reserved, reservedOn, rateMs, reserveMs })
+  await runStream({ stream, requestId, scenarioId, modelDef, retrieval, role, inject, remaining, reserved, reservedOn, rateMs, reserveMs, visitorBit: visitorBit(visitor) })
 }
 
 async function runStream(o: {
@@ -159,6 +160,8 @@ async function runStream(o: {
   reservedOn: string
   rateMs: number
   reserveMs: number
+  /** Anonymous position for the visitor estimate (see stats.ts), never the hash. */
+  visitorBit: number
 }) {
   const { modelDef, scenarioId, retrieval, role, inject, requestId } = o
   const out = awslambda.HttpResponseStream.from(o.stream, {
@@ -238,6 +241,8 @@ async function runStream(o: {
     // break the run, so it is only logged.
     if (run.stop !== 'aborted' && !timedOut) {
       await recordRun({
+        scenario: scenarioId,
+        visitorBit: o.visitorBit,
         model: modelDef.key,
         retrieval,
         role,

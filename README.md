@@ -94,14 +94,18 @@ The table is generated from the committed raw results in [`eval/results/`](eval/
 `pnpm readme:results`, which the eval workflow runs after every eval. The website shows the same data.
 
 **Live runs by visitors.** Every run started on the website is also added to anonymous running totals
-(`GET /api/stats`, shown on the results page), so those numbers grow with each visitor. Only sums per setting
-(model, retrieval, role, with or without a visitor's injected text) are stored, in one DynamoDB item: no
-individual runs, no IP or IP hash, no time of a run, never the visitor's text
-([`src/lambda/stats.ts`](src/lambda/stats.ts), tests in `tests/stats.test.ts`). They are kept apart from the
-controlled evaluation because visitors choose settings freely, so they describe use, not a benchmark.
+(`GET /api/stats`, shown on the results page and on each incident's page), so those numbers grow with each
+visitor: for example "Kimi K3.1: 10 runs by about 4 visitors on this incident, 60 % solved". DynamoDB holds one
+item per incident with sums per setting (model, retrieval, role, with or without a visitor's injected text). No
+individual runs, no IP or IP hash, no time of a run, never the visitor's text. Distinct visitors are *estimated*
+by linear counting: each visitor maps to one of 1,024 slots (from the secret-salted hash the rate limit already
+uses), and only the slot number goes into a set per incident and model. Many visitors share a slot, so it
+identifies no one ([`src/lambda/stats.ts`](src/lambda/stats.ts), tests in `tests/stats.test.ts`). These totals
+are kept apart from the controlled evaluation because visitors choose settings freely, so they describe use,
+not a benchmark.
 
 **What the evidence is.** Every ID an agent cites can be looked up on the site: the LabShop pages show each
-incident as a case file (changes with their diffs, metric charts, every log line, the solution with its key
+incident as a case file (a clickable map of the services and their teams on the overview, changes with their diffs, metric charts, every log line, the solution with its key
 evidence) and the runbook library shows each section the search can return (`RB-01#2` = document RB-01,
 section 2). The data is exported from the scenario generators by `src/eval/publish.ts`.
 

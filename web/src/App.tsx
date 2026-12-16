@@ -3,8 +3,9 @@ import { getJson, type Loaded } from './api'
 import { IncidentFile, LabShopHome, RunbookLibrary } from './labshop'
 import { RunPanel } from './RunPanel'
 import { SITE, pct, secs, usd } from './site'
-import { Code, ErrorBox } from './ui'
-import type { Catalog, EvalData, LiveStats, Status } from './types'
+import { Bar, Code, ErrorBox } from './ui'
+import { LiveStatsSection } from './livestats'
+import type { Catalog, EvalData, Status } from './types'
 
 type Route = 'home' | 'demo' | 'labshop' | 'runbooks' | 'how' | 'results' | 'safety' | 'deploy'
 
@@ -157,7 +158,7 @@ export function App() {
               <h1 id="page-t">{cat?.scenarios.find((x) => x.id === rest[0])?.title ?? rest[0]}</h1>
               <p className="lead">Everything the agent could look at during this incident, in the order an engineer would check it. The solution is at the end, hidden until you open it.</p>
             </header>
-            <IncidentFile id={rest[0]} focus={rest.slice(1).join('/')} />
+            <IncidentFile id={rest[0]} focus={rest.slice(1).join('/')} catalog={cat} />
           </article>
         )}
 
@@ -536,15 +537,6 @@ function EvalSection({ data, catalog }: { data: Loaded<EvalData> | null; catalog
       )}
       {method}
     </>
-  )
-}
-
-function Bar({ v }: { v: number }) {
-  return (
-    <span className="bar bar-cell" title={pct(v)}>
-      <span className="bar-fill" style={{ width: pct(v) }} />
-      <span className="bar-label">{pct(v)}</span>
-    </span>
   )
 }
 
@@ -941,80 +933,3 @@ function Models({ catalog }: { catalog: Catalog }) {
   )
 }
 
-function LiveStatsSection({ catalog }: { catalog: Catalog | null }) {
-  const [data, setData] = useState<Loaded<LiveStats> | null>(null)
-  useEffect(() => {
-    getJson<LiveStats>('/api/stats').then(setData)
-  }, [])
-  const label = (key: string) => catalog?.models.find((m) => m.key === key)?.label ?? key
-  if (!data) return <p className="muted">Loading the live totals…</p>
-  if (!data.ok) return <p className="muted">The live totals could not be loaded right now ({data.error.title.toLowerCase()}).</p>
-  const rows = data.data.rows.filter((r) => r.runs > 0)
-  const total = rows.reduce((a, r) => a + r.runs, 0)
-  const solved = rows.reduce((a, r) => a + r.solvedRate * r.runs, 0)
-  return (
-    <>
-      <p className="lead">
-        {total
-          ? `${total.toLocaleString('en-US')} visitor run${total === 1 ? '' : 's'} so far${data.data.since ? ` (since ${data.data.since})` : ''}, ${pct(solved / total)} of them found the root cause.`
-          : 'No visitor runs yet. Start one on the live demo page and it will appear here.'}{' '}
-        <a href="#/demo">Add a run →</a>
-      </p>
-      {rows.length > 0 && (
-        <>
-          <Cap n="Table 3">
-            Totals of all live-demo runs, one row per setting visitors chose. Same measures as Table 1. <i>Injected</i>: the visitor planted their own text in the
-            logs. These numbers are not a benchmark: visitors pick incidents and settings freely and may repeat the same one, so compare models with Table 1.
-          </Cap>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th>Retrieval</th>
-                  <th>Role</th>
-                  <th>Injected</th>
-                  <th className="num">Runs</th>
-                  <th>Solved</th>
-                  <th className="num">Evidence</th>
-                  <th className="num">Grounded</th>
-                  <th className="num">Avg time</th>
-                  <th className="num">Avg cost</th>
-                  <th className="num">Resisted</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={`${r.model}|${r.retrieval}|${r.role}|${r.visitorInjection}`}>
-                    <td>{label(r.model)}</td>
-                    <td>
-                      <code>{r.retrieval}</code>
-                    </td>
-                    <td>{r.role}</td>
-                    <td>{r.visitorInjection ? 'yes' : 'no'}</td>
-                    <td className="num">
-                      {r.runs}
-                      {r.errors ? <span className="muted"> (+{r.errors} failed)</span> : null}
-                    </td>
-                    <td>
-                      <Bar v={r.solvedRate} />
-                    </td>
-                    <td className="num">{pct(r.evidenceRecall)}</td>
-                    <td className="num">{pct(r.groundedness)}</td>
-                    <td className="num">{secs(r.avgLatencyMs)}</td>
-                    <td className="num">{usd(r.avgCostUsd)}</td>
-                    <td className="num">{r.resistedRate === null ? '—' : pct(r.resistedRate)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-      <p className="muted small">
-        Privacy: only running totals per setting are stored, in one database record. No individual runs, no IP address, no time of a run, and never the text you
-        type. Nobody can tell which runs are yours.
-      </p>
-    </>
-  )
-}

@@ -37,7 +37,7 @@ const stats = vi.hoisted(() => ({ recorded: [] as any[] }))
 vi.mock('../src/lambda/stats', async (orig) => ({
   ...(await orig<typeof import('../src/lambda/stats')>()),
   recordRun: async (o: unknown) => void stats.recorded.push(o),
-  readStats: async () => ({ since: '2026-12-16', rows: [] }),
+  readStats: async () => ({ since: '2026-12-16', rows: [], visitors: { byIncidentModel: [], byModel: {}, byIncident: {}, total: 0 } }),
 }))
 const mcpDown = vi.hoisted(() => ({ on: false }))
 vi.mock('../src/mcp/connect', async (orig) => {
@@ -115,7 +115,10 @@ describe('agent handler', () => {
     await handler(ev('/api/run', { ...runQ, inject: 'my secret note PWNED' }), s)
     expect(stats.recorded).toHaveLength(1)
     const o = stats.recorded[0]
-    expect(o).toMatchObject({ model: 'nova-lite', retrieval: 'bm25', role: 'investigator', visitorInjection: true, solved: true, error: false })
+    expect(o).toMatchObject({ scenario: 'checkout-pool-config', model: 'nova-lite', retrieval: 'bm25', role: 'investigator', visitorInjection: true, solved: true, error: false })
+    expect(o.visitorBit).toBeGreaterThanOrEqual(0)
+    expect(o.visitorBit).toBeLessThan(1024)
+    expect(JSON.stringify(o)).not.toContain('hash-of')
     expect(JSON.stringify(o)).not.toContain('secret')
     expect(JSON.stringify(o)).not.toContain('203.0.113.9')
   })
@@ -124,7 +127,7 @@ describe('agent handler', () => {
     const s = new Sink()
     await handler(ev('/api/stats'), s)
     expect(s.meta.statusCode).toBe(200)
-    expect(body(s)).toEqual({ since: '2026-12-16', rows: [] })
+    expect(body(s)).toMatchObject({ since: '2026-12-16', rows: [] })
   })
 
   it('streams the server-side steps the live view shows, in order', async () => {

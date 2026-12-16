@@ -5,6 +5,7 @@
  */
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { getJson, type Loaded } from './api'
+import { LiveStatsSection } from './livestats'
 import type { Catalog } from './types'
 
 // ── data shapes (written by src/eval/publish.ts) ──
@@ -110,40 +111,41 @@ export function LabShopHome({ catalog }: { catalog: Catalog | null }) {
     <>
       <h2 className="sub sub-first">The services</h2>
       <p className="lead">
-        LabShop is a small online shop with seven services and a database. Each incident is generated from a fixed seed, so every visitor and every evaluation run
-        sees exactly the same logs, metrics and changes.
+        LabShop is a small online shop: eight services, a cache and a database, run by seven teams, plus three outside providers. Each incident is generated from a fixed
+        seed, so every visitor and every evaluation run sees exactly the same logs, metrics and changes.
       </p>
       {!shop && <p className="muted">Loading…</p>}
       {shop && (
         <>
-          <Cap n="Table 1">
-            Every service in the shop: what it does, which team owns it, and what it calls. A failure in a service on the right can show up as errors in a service on
-            the left, which is why the alert often fires somewhere other than the cause.
-          </Cap>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Service</th>
-                  <th>What it does</th>
-                  <th>Owner</th>
-                  <th>Calls</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shop.services.map((s) => (
-                  <tr key={s.name}>
-                    <td>
-                      <code>{s.name}</code>
-                    </td>
-                    <td>{s.description}</td>
-                    <td>{s.owner}</td>
-                    <td>{s.dependsOn.length ? s.dependsOn.map((d) => <code key={d}>{d}</code>).reduce<ReactNode[]>((a, c, i) => (i ? [...a, ' ', c] : [c]), []) : '—'}</td>
+          <ShopMap services={shop.services} />
+          <details className="more">
+            <summary>All services as a table</summary>
+            <Cap n="Table 1">Every service in the shop: what it does, which team owns it, and what it calls.</Cap>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Service</th>
+                    <th>What it does</th>
+                    <th>Owner</th>
+                    <th>Calls</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {shop.services.map((s) => (
+                    <tr key={s.name}>
+                      <td>
+                        <code>{s.name}</code>
+                      </td>
+                      <td>{s.description}</td>
+                      <td>{s.owner}</td>
+                      <td>{s.dependsOn.length ? s.dependsOn.map((d) => <code key={d}>{d}</code>).reduce<ReactNode[]>((a, c, i) => (i ? [...a, ' ', c] : [c]), []) : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
         </>
       )}
 
@@ -171,14 +173,14 @@ export function LabShopHome({ catalog }: { catalog: Catalog | null }) {
 
 const LEVELS = ['DEBUG', 'INFO', 'WARN', 'ERROR'] as const
 
-export function IncidentFile({ id, focus }: { id: string; focus: string }) {
+export function IncidentFile({ id, focus, catalog }: { id: string; focus: string; catalog: Catalog | null }) {
   const res = useLoaded(() => loadIncident(id), id)
   if (!res) return <p className="muted">Loading the incident…</p>
   if (!res.ok) return <p>This incident could not be loaded ({res.error.title.toLowerCase()}).</p>
-  return <IncidentView inc={res.data} focus={focus} />
+  return <IncidentView inc={res.data} focus={focus} catalog={catalog} />
 }
 
-function IncidentView({ inc, focus }: { inc: Incident; focus: string }) {
+function IncidentView({ inc, focus, catalog }: { inc: Incident; focus: string; catalog: Catalog | null }) {
   const [svc, setSvc] = useState('')
   const [minLevel, setMinLevel] = useState<(typeof LEVELS)[number]>('INFO')
   const [q, setQ] = useState('')
@@ -224,6 +226,7 @@ function IncidentView({ inc, focus }: { inc: Incident; focus: string }) {
           <a href={`#/labshop/${inc.id}/metrics`}>2 Metrics</a>
           <a href={`#/labshop/${inc.id}/logs`}>3 Logs</a>
           <a href={`#/labshop/${inc.id}/solution`}>4 Solution</a>
+          <a href={`#/labshop/${inc.id}/live`}>5 Visitors’ runs</a>
         </nav>
       </div>
 
@@ -418,6 +421,11 @@ function IncidentView({ inc, focus }: { inc: Incident; focus: string }) {
           </table>
         </div>
       </details>
+
+      <h2 className="sub" id={domId('live')}>
+        5. How the agent did here, in visitors’ runs
+      </h2>
+      <LiveStatsSection catalog={catalog} scenario={inc.id} tableNo="Table 4" />
     </>
   )
 }
@@ -520,5 +528,140 @@ export function RunbookLibrary({ doc, section }: { doc: string; section: string 
         </article>
       )}
     </div>
+  )
+}
+
+// ── the shop map: services, who owns them, who calls whom ──
+
+/** Hand-placed layout: requests flow from left (customers) to right (data and outside providers). */
+const MAP_POS: Record<string, [number, number]> = {
+  'web-frontend': [150, 196],
+  'catalog-svc': [345, 70],
+  'search-svc': [345, 196],
+  'checkout-api': [345, 322],
+  'redis-cache': [545, 20],
+  'inventory-svc': [545, 140],
+  'payments-gateway': [545, 252],
+  'address-svc': [545, 352],
+  'notification-worker': [545, 452],
+  'postgres-main': [750, 140],
+  'external:psp': [750, 252],
+  'external:geocoding': [750, 352],
+  'external:smtp': [750, 452],
+}
+const EXTERNAL: Record<string, string> = {
+  'external:psp': 'Payment provider',
+  'external:geocoding': 'Geocoding API',
+  'external:smtp': 'E-mail (SMTP)',
+}
+const TEAM_COLORS = ['#1f4e79', '#8a5a00', '#2f6b3a', '#7a2e5e', '#5b4b8a', '#a23b2a', '#4a5a66']
+const BW = 172
+const BH = 56
+
+function ShopMap({ services }: { services: Service[] }) {
+  const [sel, setSel] = useState<string | null>(null)
+  if (!services.every((s) => MAP_POS[s.name])) return null // a fork with other services keeps the table only
+  const teams = [...new Set(services.map((s) => s.owner))]
+  const color = (team: string) => TEAM_COLORS[teams.indexOf(team) % TEAM_COLORS.length]!
+  const byName = new Map(services.map((s) => [s.name, s]))
+  const edges = services.flatMap((s) => s.dependsOn.filter((d) => MAP_POS[d]).map((d) => [s.name, d] as const))
+  const selected = sel ? byName.get(sel) : undefined
+  const calledBy = sel ? services.filter((s) => s.dependsOn.includes(sel)).map((s) => s.name) : []
+  const lit = (a: string, b: string) => !sel || a === sel || b === sel
+  const nodes = [...services.map((s) => s.name), ...Object.keys(EXTERNAL)]
+
+  return (
+    <figure className="shopmap">
+      <div className="shopmap-scroll">
+        <svg viewBox="0 0 930 540" role="img" aria-label="Map of LabShop's services, the teams that own them and which service calls which">
+          <defs>
+            <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L8,4 L0,8 z" fill="currentColor" />
+            </marker>
+          </defs>
+          {/* customers */}
+          <g className="sm-people" transform="translate(18,200)">
+            <circle cx="22" cy="10" r="9" />
+            <path d="M6,44 q16,-28 32,0" />
+            <circle cx="52" cy="14" r="7" />
+            <path d="M40,44 q12,-22 24,0" />
+            <text x="34" y="64" textAnchor="middle">Customers</text>
+          </g>
+          <path className="sm-edge" d={`M86,224 L${150 - 4},224`} markerEnd="url(#arr)" />
+
+          {edges.map(([a, b]) => {
+            const [ax, ay] = MAP_POS[a]!
+            const [bx, by] = MAP_POS[b]!
+            const x1 = ax + BW
+            const y1 = ay + BH / 2
+            const x2 = bx - 4
+            const y2 = by + BH / 2
+            const mx = (x1 + x2) / 2
+            return <path key={a + b} className={`sm-edge ${sel && lit(a, b) ? 'on' : ''} ${lit(a, b) ? '' : 'dim'}`} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} markerEnd="url(#arr)" />
+          })}
+
+          {nodes.map((name) => {
+            const [x, y] = MAP_POS[name]!
+            const svc = byName.get(name)
+            const ext = !svc
+            const dim = sel && name !== sel && !calledBy.includes(name) && !selected?.dependsOn.includes(name)
+            return (
+              <g
+                key={name}
+                className={`sm-node ${ext ? 'ext' : ''} ${sel === name ? 'sel' : ''} ${dim ? 'dim' : ''}`}
+                transform={`translate(${x},${y})`}
+                onClick={() => svc && setSel(sel === name ? null : name)}
+                tabIndex={svc ? 0 : undefined}
+                role={svc ? 'button' : undefined}
+                aria-label={svc ? `${name}, owned by ${svc.owner}` : EXTERNAL[name]}
+                onKeyDown={(e) => svc && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setSel(sel === name ? null : name))}
+              >
+                <title>{svc ? svc.description : `${EXTERNAL[name]}: outside the shop, nobody here can change it`}</title>
+                <rect className="sm-box" width={BW} height={BH} rx="6" />
+                {svc && <rect width="6" height={BH} rx="3" fill={color(svc.owner)} />}
+                <text x="16" y="23" className="sm-name">
+                  {ext ? EXTERNAL[name] : name}
+                </text>
+                <text x="16" y="42" className="sm-team" fill={svc ? color(svc.owner) : undefined}>
+                  {svc ? svc.owner.replace(/^team-/, 'team ') : 'outside provider'}
+                </text>
+              </g>
+            )
+          })}
+          <text x="545" y="528" className="sm-note">notification-worker reads its own queue</text>
+        </svg>
+      </div>
+      <div className="sm-legend" aria-label="Teams">
+        {teams.map((t) => (
+          <span key={t}>
+            <i style={{ background: color(t) }} /> {t.replace(/^team-/, '')}{' '}
+            <span className="muted">({services.filter((s) => s.owner === t).length})</span>
+          </span>
+        ))}
+        <span>
+          <i className="ext" /> outside provider
+        </span>
+      </div>
+      <figcaption className="cap">
+        <b>Figure 1.</b> The shop at a glance. Each box is a service, coloured by the team that owns it; an arrow means “calls”. Requests flow from left to right, so a
+        failure on the right shows up as errors further left, which is why an alert often fires somewhere other than the cause. Click a service to see what it does.
+      </figcaption>
+      <div className="sm-detail" aria-live="polite">
+        {selected ? (
+          <>
+            <p>
+              <code>{selected.name}</code> · owned by <b style={{ color: color(selected.owner) }}>{selected.owner}</b>
+            </p>
+            <p>{selected.description}</p>
+            <p className="muted small">
+              Calls: {selected.dependsOn.length ? selected.dependsOn.map((d) => EXTERNAL[d] ?? d).join(', ') : 'nothing'} · Called by:{' '}
+              {calledBy.length ? calledBy.join(', ') : selected.name === 'web-frontend' ? 'customers' : 'nobody in the shop'}
+            </p>
+          </>
+        ) : (
+          <p className="muted">Click a service in the map to see what it does, who owns it and what depends on it.</p>
+        )}
+      </div>
+    </figure>
   )
 }

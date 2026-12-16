@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { codeUrl } from './site'
+import { codeUrl, pct } from './site'
 import type { UiError } from './types'
 
 /** A path in the repository, linked when the repository URL is configured. */
@@ -97,3 +97,13 @@ export function ErrorBox({ error, onRetry, onDismiss, actions }: { error: UiErro
     </div>
   )
 }
+
+export function Bar({ v }: { v: number }) {
+  return (
+    <span className="bar bar-cell" title={pct(v)}>
+      <span className="bar-fill" style={{ width: pct(v) }} />
+      <span className="bar-label">{pct(v)}</span>
+    </span>
+  )
+}
+
