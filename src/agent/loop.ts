@@ -150,7 +150,9 @@ export async function runInvestigation(opts: RunOptions): Promise<RunResult> {
         system: [{ text: SYSTEM_PROMPT }],
         messages,
         toolConfig: { tools, ...(toolChoiceForcing ? { toolChoice: toolChoiceForcing } : {}) },
-        inferenceConfig: { maxTokens: L.maxOutputTokensPerCall, temperature: 0 },
+        inferenceConfig: opts.modelDef.reasoning
+          ? { maxTokens: L.maxOutputTokensPerCallReasoning }
+          : { maxTokens: L.maxOutputTokensPerCall, temperature: 0 },
       }
       let res
       try {
@@ -172,7 +174,9 @@ export async function runInvestigation(opts: RunOptions): Promise<RunResult> {
       emit({ type: 'usage', turn, inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd })
 
       const content: ContentBlock[] = res.output?.message?.content ?? []
-      messages.push({ role: 'assistant', content })
+      // Reasoning blocks are not sent back: some models reject them in later turns.
+      const history = opts.modelDef.reasoning ? content.filter((b) => !b.reasoningContent) : content
+      messages.push({ role: 'assistant', content: history.length ? history : [{ text: '(thinking)' }] })
 
       for (const b of content) {
         if (b.text?.trim()) {

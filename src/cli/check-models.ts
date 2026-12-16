@@ -24,7 +24,7 @@ let failed = 0
 for (const m of MODELS) {
   if (!ids.has(m.profileId)) {
     failed++
-    const near = [...ids].filter((id) => id.startsWith('eu.') && id.includes(m.profileId.split('.')[1]!)).slice(0, 6)
+    const near = [...ids].filter((id) => (id.startsWith('eu.') || id.startsWith('global.')) && id.includes(m.profileId.split('.')[1]!)).slice(0, 6)
     console.log(`✗ ${m.key}: profile ${m.profileId} not found in ${region}. Similar: ${near.join(', ') || '-'}`)
     continue
   }
@@ -40,5 +40,5 @@ for (const m of MODELS) {
     console.log(`✗ ${m.key}: ${(e as Error).name}: ${(e as Error).message}`)
   }
 }
-console.log(`\nAll EU profiles in ${region}:\n${[...ids].filter((i) => i.startsWith('eu.')).sort().join('\n')}`)
+console.log(`\nAll EU and global profiles in ${region}:\n${[...ids].filter((i) => i.startsWith('eu.') || i.startsWith('global.')).sort().join('\n')}`)
 process.exit(failed ? 1 : 0)

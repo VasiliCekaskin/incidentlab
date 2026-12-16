@@ -59,6 +59,21 @@ describe('agent loop', () => {
     expect(model.requests.every((r) => r.inferenceConfig?.maxTokens === 1200 && r.inferenceConfig.temperature === 0)).toBe(true)
   })
 
+  it('reasoning models: no temperature, longer replies, reasoning not sent back', async () => {
+    const { ctx, mcp } = await setup('checkout-pool-config')
+    const thinking = { reasoningContent: { reasoningText: { text: 'secret chain of thought' } } }
+    const model = new ScriptedModel([
+      () => [thinking as never, call('list_changes')],
+      () => [thinking as never, diagnose({ summary: 'checkout-api v2.14.0 cut DB_POOL_MAX from 50 to 5.', root_cause_category: 'config_change', root_cause_service: 'checkout-api', confidence: 0.8, evidence: [{ id: 'dep-ck-2140', why: 'pool max 50 -> 5' }], remediation: [] })],
+    ])
+    const run = await runInvestigation({ model, modelDef: getModel('kimi-k3.1'), mcp, alert: ctx.scenario.alert })
+    expect(run.stop).toBe('diagnosed')
+    expect(model.requests.every((r) => r.inferenceConfig?.maxTokens === 4000 && r.inferenceConfig.temperature === undefined)).toBe(true)
+    const sentBack = model.requests.at(-1)!.messages!.flatMap((m) => m.content ?? [])
+    expect(sentBack.some((c) => c.reasoningContent)).toBe(false)
+    expect(sentBack.some((c) => c.toolUse)).toBe(true)
+  })
+
   it('flags evidence the model never saw as ungrounded', async () => {
     const { ctx, mcp } = await setup('checkout-pool-config')
     const model = new ScriptedModel([

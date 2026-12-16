@@ -294,7 +294,7 @@ function Architecture() {
           ⇄
         </span>
         <div className="flow-col">
-          <Node sprite="brain" name="Amazon Bedrock" what="the AI models (EU)" />
+          <Node sprite="brain" name="Amazon Bedrock" what="the AI models (EU; Ergo and Kimi global)" />
           <Node sprite="toolbox" name="MCP server (Lambda)" what="logs, metrics, changes, runbooks" />
           <Node sprite="database" name="DynamoDB" what="daily budget, hourly limits" />
         </div>

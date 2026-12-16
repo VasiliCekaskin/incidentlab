@@ -7,6 +7,8 @@ export const LIMITS = {
   maxTurns: 10,
   /** maxTokens passed to every Converse call (never left at the model default). */
   maxOutputTokensPerCall: 1200,
+  /** Reasoning models spend output tokens on thinking before they call a tool. */
+  maxOutputTokensPerCallReasoning: 4000,
   /** Run-level token budget; when crossed, the agent must conclude. */
   maxRunInputTokens: 90_000,
   maxRunOutputTokens: 8_000,

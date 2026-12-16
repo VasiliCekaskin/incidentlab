@@ -73,6 +73,8 @@ export class IncidentLabStack extends cdk.Stack {
     const invokeResources: string[] = []
     for (const m of MODELS) {
       invokeResources.push(systemProfileArn(m.profileId), `arn:aws:bedrock:*::foundation-model/${m.foundationModelId}`)
+      // Global profiles authorise the model with an empty region in the ARN.
+      if (m.geo === 'global') invokeResources.push(`arn:aws:bedrock:::foundation-model/${m.foundationModelId}`)
       if (props.appInferenceProfiles) {
         const p = new bedrock.CfnApplicationInferenceProfile(this, `Profile-${m.key.replace(/\W/g, '')}`, {
           inferenceProfileName: `incidentlab-${m.key.replace(/[^a-zA-Z0-9]/g, '-')}`,

@@ -234,7 +234,10 @@ export function RunPanel({ catalog }: { catalog: Catalog }) {
             </select>
             <small>
               {waiting > 0 ? `${waiting} more models are waiting for approval and will open here once they are cleared. ` : ''}
-              {selectedModel ? `$${selectedModel.inputPerM} per million tokens read, $${selectedModel.outputPerM} per million written. ` : ''}Runs on Amazon Bedrock in the EU.
+              {selectedModel ? `$${selectedModel.inputPerM} per million tokens read, $${selectedModel.outputPerM} per million written. ` : ''}
+              {selectedModel?.geo === 'global'
+                ? 'Runs on Amazon Bedrock through a global profile: AWS offers this model in no EU-only profile, so requests may be processed outside the EU. Only the made-up LabShop data is sent.'
+                : 'Runs on Amazon Bedrock in the EU.'}
             </small>
           </label>
           <label className="field">

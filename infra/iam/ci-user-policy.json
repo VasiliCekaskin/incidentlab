@@ -38,9 +38,15 @@
         "arn:aws:bedrock:eu-central-1:586769868179:inference-profile/eu.anthropic.claude-*",
         "arn:aws:bedrock:eu-central-1:586769868179:inference-profile/eu.amazon.nova-*",
         "arn:aws:bedrock:eu-central-1:586769868179:inference-profile/eu.mistral.pixtral-*",
+        "arn:aws:bedrock:eu-central-1:586769868179:inference-profile/global.amazon.ergo-*",
+        "arn:aws:bedrock:eu-central-1:586769868179:inference-profile/global.moonshotai.kimi-*",
         "arn:aws:bedrock:eu-*::foundation-model/anthropic.claude-*",
         "arn:aws:bedrock:eu-*::foundation-model/amazon.nova-*",
         "arn:aws:bedrock:eu-*::foundation-model/mistral.pixtral-*",
+        "arn:aws:bedrock:*::foundation-model/amazon.ergo-*",
+        "arn:aws:bedrock:::foundation-model/amazon.ergo-*",
+        "arn:aws:bedrock:*::foundation-model/moonshotai.kimi-*",
+        "arn:aws:bedrock:::foundation-model/moonshotai.kimi-*",
         "arn:aws:bedrock:eu-central-1::foundation-model/amazon.titan-embed-text-v2:0"
       ]
     },
